@@ -375,12 +375,12 @@ Ask me anything below to begin your audit!`;
     this.isSending = true;
 
     const email = localStorage.getItem('alphachart_auth_email') || '';
-    const trades = (window.JournalModule && Array.isArray(window.JournalModule.trades))
-      ? window.JournalModule.trades
-      : [];
+    const trades = (window.JournalModule && typeof window.JournalModule.getVisibleTrades === 'function')
+      ? window.JournalModule.getVisibleTrades()
+      : ((window.JournalModule && Array.isArray(window.JournalModule.trades)) ? window.JournalModule.trades : []);
     const activePair = (window.MonthlyResultModule && window.MonthlyResultModule.selectedPair)
       || localStorage.getItem('alphachart_monthly_result_pair_v1')
-      || 'AAVE / USDT';
+      || 'BTC / USDT';
 
     try {
       const res = await fetch('/api/coach', {

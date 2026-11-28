@@ -626,26 +626,55 @@ window.JournalModule = {
     }
   },
 
+  getCleanPairSymbol: function (pairStr) {
+    if (!pairStr) return '';
+    return String(pairStr)
+      .toUpperCase()
+      .replace(/\.P$/i, '')
+      .replace(/[\s\-_/.]/g, '')
+      .replace(/USDT$/i, '')
+      .replace(/USD$/i, '')
+      .trim();
+  },
+
+  getVisibleTrades: function () {
+    const favs = (window.FavoritesManager && typeof window.FavoritesManager.getFavorites === 'function')
+      ? window.FavoritesManager.getFavorites()
+      : null;
+
+    if (!favs || !Array.isArray(favs) || favs.length === 0) {
+      return this.trades;
+    }
+
+    return this.trades.filter(t => {
+      const sym = this.getCleanPairSymbol(t.pair);
+      return favs.includes(sym);
+    });
+  },
+
   renderTrades: function () {
     const container = document.getElementById('journal-trades-list');
     if (!container) return;
 
-    if (this.trades.length === 0) {
+    const visibleTrades = this.getVisibleTrades();
+
+    if (visibleTrades.length === 0) {
+      const hasAnyTrades = Array.isArray(this.trades) && this.trades.length > 0;
       container.innerHTML = `
         <div class="text-center py-12 px-5 text-on-surface-variant/70 bg-[#181c24] rounded-2xl border border-white/5 flex flex-col items-center gap-3">
           <div class="w-14 h-14 rounded-full bg-primary-container/10 border border-primary-container/20 flex items-center justify-center">
             <span class="material-symbols-outlined text-primary-container text-[28px]">history_edu</span>
           </div>
-          <h4 class="font-display font-bold text-white text-base">No Trades in Journal</h4>
+          <h4 class="font-display font-bold text-white text-base">${hasAnyTrades ? 'No Favorite Coin Trades' : 'No Trades in Journal'}</h4>
           <p class="text-xs text-on-surface-variant max-w-[280px] leading-relaxed">
-            Trades are never logged automatically. Use the <strong class="text-primary-container">+ Log Trade</strong> button below or scan a chart and click <strong class="text-primary-container">Log Trade to Journal</strong> to log manually.
+            ${hasAnyTrades ? 'Only trades for your favorite coins are listed. Add coins to your Favorites to view their trade results here.' : 'Trades are never logged automatically. Use the <strong class="text-primary-container">+ Log Trade</strong> button below or scan a chart and click <strong class="text-primary-container">Log Trade to Journal</strong> to log manually.'}
           </p>
         </div>
       `;
       return;
     }
 
-    container.innerHTML = this.trades.map(t => {
+    container.innerHTML = visibleTrades.map(t => {
       const pnlDisplayClass = t.isProfit ? 'text-primary-container' : 'text-error';
       const displayTime = this.formatTradeTime(t.timestamp || t.id || t.time);
       const isExpanded = this.expandedTradeIds && this.expandedTradeIds.has(t.id);
@@ -782,7 +811,8 @@ window.JournalModule = {
   },
 
   updateStats: function () {
-    const totalTrades = this.trades.length;
+    const visibleTrades = this.getVisibleTrades();
+    const totalTrades = visibleTrades.length;
     const totalTradesEl = document.getElementById('journal-total-trades-val');
     const winRateEl = document.getElementById('journal-win-rate-val');
     const pnlEl = document.getElementById('journal-total-pnl-val');
@@ -792,13 +822,16 @@ window.JournalModule = {
     if (totalTrades === 0) {
       if (winRateEl) winRateEl.innerText = '--';
       if (pnlEl) pnlEl.innerText = '$0.00';
+      if (window.MonthlyResultModule) {
+        window.MonthlyResultModule.updatePreviewPill();
+      }
       return;
     }
 
     let wins = 0;
     let totalPnlNum = 0;
 
-    this.trades.forEach(t => {
+    visibleTrades.forEach(t => {
       if (t.isProfit) wins++;
 
       const numMatch = (t.pnl || '').replace(/[^0-9.-]/g, '');
@@ -846,14 +879,26 @@ window.MonthlyResultModule = {
   selectedMonth: new Date().getMonth(), // 0-indexed: 10 = November
   selectedWeekOffset: 0,
   selectedPeriod: 'month', // 'week', 'month', 'year', 'all'
-  selectedPair: localStorage.getItem('alphachart_monthly_result_pair_v1') || 'AAVE/USDT',
+  selectedPair: localStorage.getItem('alphachart_monthly_result_pair_v1') || 'BTC/USDT',
   viewMode: 'all7', // 'all7' (Mon-Sun, 7 Days default) or 'weekdays' (Mon-Fri)
 
   init: function () {
-    const savedPair = localStorage.getItem('alphachart_monthly_result_pair_v1') || 'AAVE/USDT';
+    const favs = (window.FavoritesManager && typeof window.FavoritesManager.getFavorites === 'function')
+      ? window.FavoritesManager.getFavorites()
+      : ['BTC', 'ETH', 'SOL', 'AAVE'];
+
+    let savedPair = localStorage.getItem('alphachart_monthly_result_pair_v1') || `${favs[0] || 'BTC'}/USDT`;
+    const savedBase = savedPair.replace(/[\s\-_/]/g, '').replace(/USDT$/i, '').replace(/\.P$/i, '').toUpperCase();
+    if (!favs.includes(savedBase)) {
+      savedPair = `${favs[0] || 'BTC'}/USDT`;
+      try {
+        localStorage.setItem('alphachart_monthly_result_pair_v1', savedPair);
+      } catch (e) { }
+    }
     this.selectedPair = savedPair;
+
     this.bindEvents();
-    this.updateCoinPillUI();
+    this.renderCoinPills();
     this.loadCachedSignalsForPair();
     this.updatePreviewPill();
     this.fetchDailySignals();
@@ -872,24 +917,89 @@ window.MonthlyResultModule = {
     });
   },
 
+  renderCoinPills: function () {
+    const container = document.getElementById('monthly-coin-pills-container');
+    if (!container) return;
+
+    const favs = (window.FavoritesManager && typeof window.FavoritesManager.getFavorites === 'function')
+      ? window.FavoritesManager.getFavorites()
+      : ['BTC', 'ETH', 'SOL', 'AAVE'];
+
+    // Ensure selected pair belongs to current favorites
+    const curBase = (this.selectedPair || 'BTC').replace(/[\s\-_/]/g, '').replace(/USDT$/i, '').replace(/\.P$/i, '').toUpperCase();
+    if (!favs.includes(curBase)) {
+      const fallbackSym = favs[0] || 'BTC';
+      this.selectedPair = `${fallbackSym}/USDT`;
+      try {
+        localStorage.setItem('alphachart_monthly_result_pair_v1', this.selectedPair);
+      } catch (e) { }
+      this.loadCachedSignalsForPair();
+      this.fetchDailySignals();
+    }
+
+    const activeBase = (this.selectedPair || 'BTC/USDT').replace(/[\s\-_/]/g, '').replace(/USDT$/i, '').replace(/\.P$/i, '').toUpperCase();
+
+    let pillsHtml = `
+      <span class="text-[10px] font-mono text-white/40 uppercase tracking-wider pl-2 pr-1 shrink-0 font-bold">Coin:</span>
+    `;
+
+    favs.forEach(sym => {
+      const symUpper = sym.toUpperCase();
+      const isActive = symUpper === activeBase;
+      const activeClass = isActive
+        ? 'monthly-coin-pill active px-3 py-1 rounded-lg text-xs font-bold bg-primary-container text-black shadow-sm transition-all text-center shrink-0 cursor-pointer'
+        : 'monthly-coin-pill px-3 py-1 rounded-lg text-xs font-semibold text-white/60 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition-all text-center shrink-0 cursor-pointer';
+
+      pillsHtml += `
+        <button type="button" data-pair="${symUpper}/USDT" class="${activeClass}">${symUpper}</button>
+      `;
+    });
+
+    container.innerHTML = pillsHtml;
+
+    // Bind click events on dynamic pills
+    const self = this;
+    container.querySelectorAll('.monthly-coin-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = btn.getAttribute('data-pair') || `${favs[0] || 'BTC'}/USDT`;
+        self.setPair(p);
+      });
+    });
+
+    const tag = document.getElementById('monthly-result-coin-tag');
+    if (tag) {
+      tag.innerText = activeBase;
+    }
+  },
+
   updateCoinPillUI: function () {
-    const curPair = (this.selectedPair || 'AAVE/USDT').toUpperCase();
-    document.querySelectorAll('.monthly-coin-pill').forEach(btn => {
-      const p = (btn.getAttribute('data-pair') || 'AAVE/USDT').toUpperCase();
-      if (p === curPair) {
+    const pills = document.querySelectorAll('.monthly-coin-pill');
+    if (pills.length === 0) {
+      this.renderCoinPills();
+      return;
+    }
+
+    const curPair = (this.selectedPair || 'BTC/USDT').toUpperCase();
+    const curBase = curPair.replace(/[\s\-_/]/g, '').replace(/USDT$/i, '').replace(/\.P$/i, '').toUpperCase();
+
+    pills.forEach(btn => {
+      const p = (btn.getAttribute('data-pair') || '').toUpperCase();
+      const b = p.replace(/[\s\-_/]/g, '').replace(/USDT$/i, '').replace(/\.P$/i, '').toUpperCase();
+      if (b === curBase) {
         btn.className = 'monthly-coin-pill active px-3 py-1 rounded-lg text-xs font-bold bg-primary-container text-black shadow-sm transition-all text-center shrink-0 cursor-pointer';
       } else {
         btn.className = 'monthly-coin-pill px-3 py-1 rounded-lg text-xs font-semibold text-white/60 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] transition-all text-center shrink-0 cursor-pointer';
       }
     });
+
     const tag = document.getElementById('monthly-result-coin-tag');
     if (tag) {
-      tag.innerText = curPair.split('/')[0].trim().toUpperCase();
+      tag.innerText = curBase;
     }
   },
 
   loadCachedSignalsForPair: function () {
-    const cleanPair = (this.selectedPair || 'AAVE/USDT').replace(/[\s\-_/]/g, '').toUpperCase();
+    const cleanPair = (this.selectedPair || 'BTC/USDT').replace(/[\s\-_/]/g, '').toUpperCase();
     try {
       const raw = localStorage.getItem(`alphachart_daily_signals_cache_${cleanPair}_v1`) ||
         (cleanPair === 'BTCUSDT' ? localStorage.getItem('alphachart_daily_signals_cache_v1') : null);
@@ -1008,7 +1118,7 @@ window.MonthlyResultModule = {
    */
   getUnifiedTradesMap: function () {
     const dateMap = {}; // 'YYYY-MM-DD' -> { dateKey, year, month, dayNum, pnl, count, trades: [] }
-    const curPair = this.selectedPair || 'AAVE/USDT';
+    const curPair = this.selectedPair || 'BTC/USDT';
     const cleanPair = curPair.replace(/[\s\-_/]/g, '').toUpperCase();
 
     // 1. Confirmed system trading records
@@ -1175,12 +1285,14 @@ window.MonthlyResultModule = {
       console.warn('Error incorporating live TrendTraderEngine signals:', err);
     }
 
-    // 4. User manual logged journal trades (matching selected coin)
+    // 4. User manual logged journal trades (matching selected favorite coin)
     try {
       const userTrades = (window.JournalModule && Array.isArray(window.JournalModule.trades))
         ? window.JournalModule.trades
         : [];
       for (const t of userTrades) {
+        if (window.FavoritesManager && !window.FavoritesManager.isFavorite(t.pair)) continue;
+
         const trPair = (t.pair || '').toUpperCase().replace(/[\s\-_/]/g, '').replace(/USD$/, 'USDT');
         if (trPair && trPair !== cleanPair && !trPair.includes('MANUAL')) continue;
 
@@ -1231,13 +1343,8 @@ window.MonthlyResultModule = {
   bindEvents: function () {
     const self = this;
 
-    // Coin switcher pills (AAVE, BTC, ETH, SOL)
-    document.querySelectorAll('.monthly-coin-pill').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const p = btn.getAttribute('data-pair') || 'AAVE/USDT';
-        self.setPair(p);
-      });
-    });
+    // Dynamic coin switcher pills from user favorites
+    self.renderCoinPills();
 
     // Open button under AI Discipline Coach
     const openBtn = document.getElementById('btn-open-monthly-result');
@@ -1306,7 +1413,7 @@ window.MonthlyResultModule = {
     if (modal) {
       modal.classList.remove('hidden');
       modal.classList.add('flex');
-      this.updateCoinPillUI();
+      this.renderCoinPills();
       this.render();
     }
   },

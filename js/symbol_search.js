@@ -55,13 +55,46 @@ window.FavoritesManager = {
 
   isFavorite: function (sym) {
     if (!sym) return false;
-    const clean = sym.toUpperCase().replace(/[\s\-_/]/g, '').replace(/USDT$/i, '').replace(/\.P$/i, '');
+    const clean = sym.toUpperCase().replace(/\.P$/i, '').replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').trim();
     return this.getFavorites().includes(clean);
+  },
+
+  notifyFavoritesChanged: function () {
+    this.renderTopFavoritesBar();
+    if (window.SymbolSearchModule && window.SymbolSearchModule.isOpen) {
+      window.SymbolSearchModule.renderResults();
+    }
+    // Instantly update Trade Results and Stats in JournalModule
+    if (window.JournalModule) {
+      if (typeof window.JournalModule.renderTrades === 'function') {
+        window.JournalModule.renderTrades();
+      }
+      if (typeof window.JournalModule.updateStats === 'function') {
+        window.JournalModule.updateStats();
+      }
+    }
+    // Instantly update Calendar Coin Pills and logged trade information
+    if (window.MonthlyResultModule) {
+      if (typeof window.MonthlyResultModule.renderCoinPills === 'function') {
+        window.MonthlyResultModule.renderCoinPills();
+      }
+      if (typeof window.MonthlyResultModule.render === 'function') {
+        window.MonthlyResultModule.render();
+      }
+      if (typeof window.MonthlyResultModule.updatePreviewPill === 'function') {
+        window.MonthlyResultModule.updatePreviewPill();
+      }
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('alphachart:favorites_changed', {
+        detail: { favorites: this.getFavorites() }
+      }));
+    } catch (e) { }
   },
 
   addFavorite: function (sym) {
     if (!sym) return false;
-    const clean = sym.toUpperCase().replace(/[\s\-_/]/g, '').replace(/USDT$/i, '').replace(/\.P$/i, '');
+    const clean = sym.toUpperCase().replace(/\.P$/i, '').replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').trim();
     const favs = this.getFavorites();
     if (favs.includes(clean)) return true;
 
@@ -74,10 +107,7 @@ window.FavoritesManager = {
 
     favs.push(clean);
     this.saveFavorites(favs);
-    this.renderTopFavoritesBar();
-    if (window.SymbolSearchModule && window.SymbolSearchModule.isOpen) {
-      window.SymbolSearchModule.renderResults();
-    }
+    this.notifyFavoritesChanged();
     if (window.App && typeof window.App.showToast === 'function') {
       window.App.showToast(`Added ${clean} to Favorites ★`);
     }
@@ -86,7 +116,7 @@ window.FavoritesManager = {
 
   removeFavorite: function (sym) {
     if (!sym) return false;
-    const clean = sym.toUpperCase().replace(/[\s\-_/]/g, '').replace(/USDT$/i, '').replace(/\.P$/i, '');
+    const clean = sym.toUpperCase().replace(/\.P$/i, '').replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').trim();
     if (clean === 'BTC') {
       if (window.App && typeof window.App.showToast === 'function') {
         window.App.showToast('BTC is a permanent favorite and cannot be removed');
@@ -97,10 +127,7 @@ window.FavoritesManager = {
     let favs = this.getFavorites();
     favs = favs.filter(s => s !== clean);
     this.saveFavorites(favs);
-    this.renderTopFavoritesBar();
-    if (window.SymbolSearchModule && window.SymbolSearchModule.isOpen) {
-      window.SymbolSearchModule.renderResults();
-    }
+    this.notifyFavoritesChanged();
     if (window.App && typeof window.App.showToast === 'function') {
       window.App.showToast(`Removed ${clean} from Favorites`);
     }
@@ -116,6 +143,15 @@ window.FavoritesManager = {
   },
 
   renderTopFavoritesBar: function () {
+    if (!this._storageListenerBound) {
+      this._storageListenerBound = true;
+      window.addEventListener('storage', (e) => {
+        if (e.key === this.STORAGE_KEY) {
+          this.notifyFavoritesChanged();
+        }
+      });
+    }
+
     const bar = document.getElementById('chart-favorites-bar');
     if (!bar) return;
 
