@@ -133,7 +133,17 @@ function evaluateDaySignals(candles, dayStartSec, dayEndSec) {
     let tradeClosed = false;
     let pnl = 0;
 
-    for (let k = i + 1; k < candles.length; k++) {
+    // Find the next confirmed signal index to strictly isolate trade lifecycles
+    let nextSignalIndex = candles.length;
+    for (let sIdx = i + 1; sIdx < candles.length; sIdx++) {
+      if (tags[sIdx] === 'BUY' || tags[sIdx] === 'SELL') {
+        nextSignalIndex = sIdx;
+        break;
+      }
+    }
+
+    const endK = Math.min(candles.length - 1, nextSignalIndex - 1);
+    for (let k = i + 1; k <= endK; k++) {
       const nextC = candles[k];
       const nextTag = tags[k];
 

@@ -1841,14 +1841,22 @@ window.TrendTraderEngine = {
       let tradeClosed = false;
       let pnl = 0;
 
-      // Scan subsequent candles forward (candle i has closed, trade progresses on candle i+1 onwards)
-      const maxK = candles.length - 1;
+      // Find the next confirmed signal index to strictly isolate trade lifecycles
+      let nextSignalIndex = candles.length;
+      for (let sIdx = i + 1; sIdx < candles.length; sIdx++) {
+        if (tags[sIdx] === 'BUY' || tags[sIdx] === 'SELL') {
+          nextSignalIndex = sIdx;
+          break;
+        }
+      }
+
+      // Scan subsequent candles strictly within this signal's active lifecycle (up to the next signal)
+      const endK = Math.min(candles.length - 1, nextSignalIndex - 1);
       const isPastDay = (c.time < midnightSec);
       const signalDayEndSec = Math.floor(c.time / 86400) * 86400 + 86400; // 00:00:00 UTC of next day
 
-      for (let k = i + 1; k <= maxK; k++) {
+      for (let k = i + 1; k <= endK; k++) {
         const nextC = candles[k];
-        const nextTag = tags[k];
 
         // Past Day Boundary: Close open trade at session close (23:55 UTC) so past days are strictly self-contained
         if (isPastDay && nextC.time >= signalDayEndSec) {
@@ -1912,23 +1920,22 @@ window.TrendTraderEngine = {
           reason = `Hit -5.00% SL ($${exitPrice.toFixed(2)})`;
           break;
         }
+      }
 
-        // Opposite Reversal Signal:
-        if ((isBuy && nextTag === 'SELL') || (!isBuy && nextTag === 'BUY')) {
-          tradeClosed = true;
-          exitPrice = nextC.close;
-          const closedReturnRoe = isBuy
-            ? ((exitPrice - entryPrice) / entryPrice) * 1000
-            : ((entryPrice - exitPrice) / entryPrice) * 1000;
+      // If trade was terminated by the arrival of the next signal
+      if (!tradeClosed && nextSignalIndex < candles.length) {
+        tradeClosed = true;
+        exitPrice = candles[nextSignalIndex].open;
+        const closedReturnRoe = isBuy
+          ? ((exitPrice - entryPrice) / entryPrice) * 1000
+          : ((entryPrice - exitPrice) / entryPrice) * 1000;
 
-          if (hitTp1) {
-            reason = `Reversal closed after TP1 (+${maxRoePct.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
-          } else if (closedReturnRoe >= 0) {
-            reason = `Reversed in profit (+${closedReturnRoe.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
-          } else {
-            reason = `Reversed before TP1 (${closedReturnRoe.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
-          }
-          break;
+        if (hitTp1) {
+          reason = `Reversal closed after TP1 (+${maxRoePct.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
+        } else if (closedReturnRoe >= 0) {
+          reason = `Reversed in profit (+${closedReturnRoe.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
+        } else {
+          reason = `Reversed before TP1 (${closedReturnRoe.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
         }
       }
 
