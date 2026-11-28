@@ -8,16 +8,102 @@ window.ScannerModule = {
   currentStream: null,
   activeChartImage: null,
   lastAnalysisData: null,
-  fullChartPair: 'BTC / USDT',
-  fullChartInterval: '5',
-  fullChartMode: 'tv',
+  fullChartPair: (function () {
+    try {
+      return localStorage.getItem('alphachart_active_coin') || 'BTC / USDT';
+    } catch (e) {
+      return 'BTC / USDT';
+    }
+  })(),
+  fullChartExchange: (function () {
+    try {
+      return localStorage.getItem('alphachart_active_exchange') || 'BYBIT';
+    } catch (e) {
+      return 'BYBIT';
+    }
+  })(),
+  fullChartInterval: (function () {
+    try {
+      return localStorage.getItem('alphachart_active_interval') || '5';
+    } catch (e) {
+      return '5';
+    }
+  })(),
+  fullChartMode: (function () {
+    try {
+      return localStorage.getItem('alphachart_active_mode') || 'tv';
+    } catch (e) {
+      return 'tv';
+    }
+  })(),
   currentTTRAnalysis: null,
   livePollTimer: null,
   currentTvSymbol: null,
   currentTvInterval: null,
 
   init: function () {
+    this.loadSavedState();
     this.bindEvents();
+  },
+
+  saveState: function () {
+    try {
+      if (this.fullChartPair) {
+        localStorage.setItem('alphachart_active_coin', this.fullChartPair);
+      }
+      if (this.fullChartExchange) {
+        localStorage.setItem('alphachart_active_exchange', this.fullChartExchange);
+      }
+      if (this.fullChartInterval) {
+        localStorage.setItem('alphachart_active_interval', this.fullChartInterval);
+      }
+      if (this.fullChartMode) {
+        localStorage.setItem('alphachart_active_mode', this.fullChartMode);
+      }
+    } catch (e) { }
+  },
+
+  loadSavedState: function () {
+    try {
+      const savedCoin = localStorage.getItem('alphachart_active_coin');
+      const savedExchange = localStorage.getItem('alphachart_active_exchange');
+      const savedInterval = localStorage.getItem('alphachart_active_interval');
+      const savedMode = localStorage.getItem('alphachart_active_mode');
+
+      if (savedCoin) {
+        this.fullChartPair = savedCoin;
+        if (window.TrendTraderEngine) {
+          window.TrendTraderEngine.currentPair = savedCoin;
+        }
+      }
+      if (savedExchange) {
+        this.fullChartExchange = savedExchange;
+      }
+      if (savedInterval) {
+        this.fullChartInterval = savedInterval;
+        if (window.TrendTraderEngine) {
+          window.TrendTraderEngine.currentTimeframe = (savedInterval === '60' ? '1h' : (savedInterval === '15' ? '15m' : '5m'));
+        }
+      }
+      if (savedMode) {
+        this.fullChartMode = savedMode;
+      }
+
+      // Immediately synchronize top bar symbol title and exchange badge on boot
+      const ex = this.fullChartExchange || 'BYBIT';
+      let clean = (this.fullChartPair || 'BTC / USDT').replace(/[\s\-_/]/g, '').toUpperCase();
+      if (!clean.endsWith('.P') && (ex === 'BYBIT' || ex === 'BINANCE')) {
+        clean = `${clean}.P`;
+      }
+      const titleEl = document.getElementById('full-chart-coin-title');
+      if (titleEl) titleEl.innerText = clean;
+
+      const exBadge = document.getElementById('full-chart-exchange-badge');
+      if (exBadge) {
+        exBadge.innerText = ex;
+        exBadge.className = this.getExchangeBadgeClass(ex);
+      }
+    } catch (e) { }
   },
 
   bindEvents: function () {
@@ -592,6 +678,7 @@ window.ScannerModule = {
    */
   setFullChartMode: function (mode) {
     this.fullChartMode = mode;
+    this.saveState();
     this.updateModeTabsUI();
     this.renderFullChart(this.fullChartPair, this.fullChartInterval);
   },
@@ -698,6 +785,7 @@ window.ScannerModule = {
   setFullChartTimeframe: function (interval) {
     if (interval !== '5' && interval !== '15' && interval !== '60') return;
     this.fullChartInterval = interval;
+    this.saveState();
     this.updateTimeframeButtonsUI(interval);
 
     const priceDisplay = document.getElementById('full-chart-price-display');
@@ -785,6 +873,11 @@ window.ScannerModule = {
     this.fullChartPair = pair;
     if (exchange) this.fullChartExchange = exchange.toUpperCase();
     if (coinObj) this.fullChartCoinObj = coinObj;
+    this.saveState();
+
+    if (window.TrendTraderEngine) {
+      window.TrendTraderEngine.currentPair = pair;
+    }
 
     const ex = this.fullChartExchange || 'BYBIT';
     let clean = pair.replace(/[\s\-_/]/g, '').toUpperCase();
@@ -811,6 +904,11 @@ window.ScannerModule = {
     const intv = interval || this.fullChartInterval || '5';
     this.fullChartPair = pair;
     this.fullChartInterval = intv;
+    this.saveState();
+
+    if (window.TrendTraderEngine) {
+      window.TrendTraderEngine.currentPair = pair;
+    }
 
     // Highlight active quick coin chip if it matches one of the top pills
     const activeBase = (pair || '').replace(/[\s\-_/]/g, '').replace(/USDT$/i, '').replace(/\.P$/i, '').toUpperCase();

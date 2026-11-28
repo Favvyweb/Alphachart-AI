@@ -769,6 +769,10 @@ window.SymbolSearchModule = {
     this.close();
 
     const ex = coin.exchange || 'BYBIT';
+    try {
+      localStorage.setItem('alphachart_active_coin', coin.pair);
+      localStorage.setItem('alphachart_active_exchange', ex);
+    } catch (e) { }
 
     // Switch full chart coin with preferred exchange
     if (window.ScannerModule && typeof window.ScannerModule.switchFullChartCoin === 'function') {

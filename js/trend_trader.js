@@ -27,8 +27,21 @@ window.TrendTraderEngine = {
   showSMCLevels: true,
   lastPerformance: null,
 
-  currentPair: 'BTC / USDT',
-  currentTimeframe: '5m',
+  currentPair: (function () {
+    try {
+      return localStorage.getItem('alphachart_active_coin') || 'BTC / USDT';
+    } catch (e) {
+      return 'BTC / USDT';
+    }
+  })(),
+  currentTimeframe: (function () {
+    try {
+      const intv = localStorage.getItem('alphachart_active_interval');
+      return (intv === '60' ? '1h' : (intv === '15' ? '15m' : '5m'));
+    } catch (e) {
+      return '5m';
+    }
+  })(),
   lastCandles: [],
   lastAnalysis: null,
   candlesCache: {},
@@ -46,7 +59,15 @@ window.TrendTraderEngine = {
    * Supports every major coin, altcoin, and emerging token (like EVAA) with 100% genuine real-time data
    */
   fetchCandles: async function (pairName, interval = '5m', preferredExchange = null) {
-    if (pairName) this.currentPair = pairName;
+    if (pairName) {
+      this.currentPair = pairName;
+      try {
+        localStorage.setItem('alphachart_active_coin', pairName);
+        if (preferredExchange) {
+          localStorage.setItem('alphachart_active_exchange', preferredExchange);
+        }
+      } catch (e) { }
+    }
 
     let p = String(pairName || 'BTC / USDT').trim();
     if (p.includes(':')) p = p.split(':')[1];

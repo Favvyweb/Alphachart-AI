@@ -17,6 +17,14 @@ window.App = {
     this.bindTopEarnersModal();
     if (window.ScannerModule) window.ScannerModule.init();
     if (window.JournalModule) window.JournalModule.init();
+
+    // Restore active tab (e.g. 'charts') so returning users resume right where they were
+    try {
+      const savedTab = localStorage.getItem('alphachart_active_tab');
+      if (savedTab && this.titles[savedTab] && savedTab !== 'signal-scanner') {
+        this.navigateTo(savedTab);
+      }
+    } catch (e) { }
   },
 
   bindTopEarnersModal: function () {
@@ -68,6 +76,9 @@ window.App = {
   navigateTo: function (path) {
     if (!path) return;
     this.activeTab = path;
+    try {
+      localStorage.setItem('alphachart_active_tab', path);
+    } catch (e) { }
 
     // Dynamic header title update
     const headerTitle = document.getElementById('app-header-title');
