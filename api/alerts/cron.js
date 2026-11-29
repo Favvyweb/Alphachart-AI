@@ -104,6 +104,7 @@ function evaluateSignals(candles, symbol = 'BTCUSDT') {
   let entryPrice = 0;
   let tp1Hit = false;
   let tp2Hit = false;
+  let tp3Hit = false;
   let lastSignalIndex = -999;
 
   for (let i = 14; i < candles.length; i++) {
@@ -115,6 +116,7 @@ function evaluateSignals(candles, symbol = 'BTCUSDT') {
       activeTrade = null;
       tp1Hit = false;
       tp2Hit = false;
+      tp3Hit = false;
       lastSignalIndex = -999;
     }
 
@@ -123,17 +125,21 @@ function evaluateSignals(candles, symbol = 'BTCUSDT') {
     const isFlipBull = (t === 1 && pt === -1);
     const isFlipBear = (t === -1 && pt === 1);
 
-    // Active trade TP / SL milestones
+    // Active trade TP / SL milestones (10x Leverage on $100 Margin: TP1 +10%, TP2 +20%, TP3 +30%, SL -5%)
     if (activeTrade === 'BUY') {
       const roeHigh = ((cur.high - entryPrice) / entryPrice) * 1000;
       const roeLow = ((cur.low - entryPrice) / entryPrice) * 1000;
-      if (roeHigh >= 2.0 && !tp1Hit) {
+      if (roeHigh >= 10.0 && !tp1Hit) {
         tp1Hit = true;
         signals.push({ type: 'TP1', time: cur.time, price: cur.high, direction: 'BUY' });
       }
-      if (roeHigh >= 10.0 && !tp2Hit) {
+      if (roeHigh >= 20.0 && !tp2Hit) {
         tp2Hit = true;
         signals.push({ type: 'TP2', time: cur.time, price: cur.high, direction: 'BUY' });
+      }
+      if (roeHigh >= 30.0 && !tp3Hit) {
+        tp3Hit = true;
+        signals.push({ type: 'TP3', time: cur.time, price: cur.high, direction: 'BUY' });
       }
       if (roeLow <= -5.0 && !tp1Hit) {
         signals.push({ type: 'SL', time: cur.time, price: entryPrice * 0.995, direction: 'BUY' });
@@ -142,13 +148,17 @@ function evaluateSignals(candles, symbol = 'BTCUSDT') {
     } else if (activeTrade === 'SELL') {
       const roeHigh = ((entryPrice - cur.low) / entryPrice) * 1000;
       const roeLow = ((entryPrice - cur.high) / entryPrice) * 1000;
-      if (roeHigh >= 2.0 && !tp1Hit) {
+      if (roeHigh >= 10.0 && !tp1Hit) {
         tp1Hit = true;
         signals.push({ type: 'TP1', time: cur.time, price: cur.low, direction: 'SELL' });
       }
-      if (roeHigh >= 10.0 && !tp2Hit) {
+      if (roeHigh >= 20.0 && !tp2Hit) {
         tp2Hit = true;
         signals.push({ type: 'TP2', time: cur.time, price: cur.low, direction: 'SELL' });
+      }
+      if (roeHigh >= 30.0 && !tp3Hit) {
+        tp3Hit = true;
+        signals.push({ type: 'TP3', time: cur.time, price: cur.low, direction: 'SELL' });
       }
       if (roeLow <= -5.0 && !tp1Hit) {
         signals.push({ type: 'SL', time: cur.time, price: entryPrice * 1.005, direction: 'SELL' });
@@ -165,6 +175,7 @@ function evaluateSignals(candles, symbol = 'BTCUSDT') {
       entryPrice = cur.close;
       tp1Hit = false;
       tp2Hit = false;
+      tp3Hit = false;
       lastSignalIndex = i;
       signals.push({ type: 'BUY', time: cur.time, price: cur.close });
     } else if (canSell && activeTrade !== 'SELL') {
@@ -172,6 +183,7 @@ function evaluateSignals(candles, symbol = 'BTCUSDT') {
       entryPrice = cur.close;
       tp1Hit = false;
       tp2Hit = false;
+      tp3Hit = false;
       lastSignalIndex = i;
       signals.push({ type: 'SELL', time: cur.time, price: cur.close });
     }

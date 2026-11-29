@@ -19,6 +19,7 @@ window.TrendTraderEngine = {
   signalLineSeries: null,
   smcZonesOverlay: null,
   smcPriceLines: [],
+  tradeTargetPriceLines: [],
   currentSwingHigh: 0,
   currentPremiumLow: 0,
   currentMidpoint: 0,
@@ -706,6 +707,12 @@ window.TrendTraderEngine = {
       }
     }
     this.smcPriceLines = [];
+    if (this.tradeTargetPriceLines && this.candleSeries) {
+      for (const line of this.tradeTargetPriceLines) {
+        try { this.candleSeries.removePriceLine(line); } catch (e) { }
+      }
+    }
+    this.tradeTargetPriceLines = [];
     if (this.smcZonesOverlay && this.smcZonesOverlay.parentNode) {
       try { this.smcZonesOverlay.parentNode.removeChild(this.smcZonesOverlay); } catch (e) { }
     }
@@ -1157,22 +1164,91 @@ window.TrendTraderEngine = {
     });
 
     markers.sort((a, b) => a.time - b.time);
-    if (markers.length > 0) {
+    if (this.candleSeries) {
       try {
         if (typeof this.candleSeries.setMarkers === 'function') {
           this.candleSeries.setMarkers(markers);
         } else if (window.LightweightCharts && window.LightweightCharts.createSeriesMarkers) {
-          if (this.seriesMarkers && typeof this.seriesMarkers.setMarkers === 'function') {
-            try { this.seriesMarkers.setMarkers(markers); } catch (e) {
-              this.seriesMarkers = window.LightweightCharts.createSeriesMarkers(this.candleSeries, markers);
-            }
-          } else {
+          if (!this.seriesMarkers) {
             this.seriesMarkers = window.LightweightCharts.createSeriesMarkers(this.candleSeries, markers);
+          } else {
+            this.seriesMarkers.setMarkers(markers);
           }
         }
       } catch (markerErr) {
         console.warn('Marker note:', markerErr);
       }
+    }
+
+    // Render active trade TP1, TP2, TP3 & SL horizontal price zone lines
+    this.renderTradeTargetPriceLines(analysis, prePerf ? prePerf.evaluatedSignals : null);
+  },
+
+  /**
+   * Render real-time trade target zones on the chart:
+   * TP1 ($10 • +1.0%), TP2 ($20 • +2.0%), TP3 ($30 • +3.0%), SL (-$5 • -0.5%)
+   * Visualizes the exact zones as the chart advances over time.
+   */
+  renderTradeTargetPriceLines: function (analysis, evaluatedSignals) {
+    if (!this.candleSeries) return;
+
+    // Clear existing trade target lines
+    if (this.tradeTargetPriceLines && this.tradeTargetPriceLines.length > 0) {
+      for (const line of this.tradeTargetPriceLines) {
+        try { this.candleSeries.removePriceLine(line); } catch (e) { }
+      }
+    }
+    this.tradeTargetPriceLines = [];
+
+    if (!evaluatedSignals || evaluatedSignals.length === 0) return;
+    const latestTrade = evaluatedSignals[evaluatedSignals.length - 1];
+    if (!latestTrade) return;
+
+    const entryPrice = latestTrade.entryPrice;
+    const isBuy = (latestTrade.type === 'BUY');
+    const tp1Price = isBuy ? (entryPrice * 1.010) : (entryPrice * 0.990);
+    const tp2Price = isBuy ? (entryPrice * 1.020) : (entryPrice * 0.980);
+    const tp3Price = isBuy ? (entryPrice * 1.030) : (entryPrice * 0.970);
+    const slPrice = isBuy ? (entryPrice * 0.995) : (entryPrice * 1.005);
+
+    const lineStyleDashed = (window.LightweightCharts && window.LightweightCharts.LineStyle) ? window.LightweightCharts.LineStyle.Dashed : 2;
+    const lineStyleDotted = (window.LightweightCharts && window.LightweightCharts.LineStyle) ? window.LightweightCharts.LineStyle.Dotted : 1;
+
+    try {
+      this.tradeTargetPriceLines.push(this.candleSeries.createPriceLine({
+        price: tp3Price,
+        color: '#c084fc',
+        lineWidth: 1,
+        lineStyle: lineStyleDashed,
+        axisLabelVisible: true,
+        title: 'TP3 (+$30 • +3%)'
+      }));
+      this.tradeTargetPriceLines.push(this.candleSeries.createPriceLine({
+        price: tp2Price,
+        color: '#a855f7',
+        lineWidth: 1,
+        lineStyle: lineStyleDashed,
+        axisLabelVisible: true,
+        title: 'TP2 (+$20 • +2%)'
+      }));
+      this.tradeTargetPriceLines.push(this.candleSeries.createPriceLine({
+        price: tp1Price,
+        color: '#9333ea',
+        lineWidth: 1,
+        lineStyle: lineStyleDashed,
+        axisLabelVisible: true,
+        title: 'TP1 (+$10 • +1%)'
+      }));
+      this.tradeTargetPriceLines.push(this.candleSeries.createPriceLine({
+        price: slPrice,
+        color: '#ef4444',
+        lineWidth: 1,
+        lineStyle: lineStyleDashed,
+        axisLabelVisible: true,
+        title: 'SL (-$5 • -0.5%)'
+      }));
+    } catch (e) {
+      console.warn('Error rendering trade target price lines:', e);
     }
   },
 
@@ -1263,22 +1339,26 @@ window.TrendTraderEngine = {
     if (latestTag === 'BUY') {
       if (statusBadge) statusBadge.className = 'px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-primary-container/20 border border-primary-container/50 text-primary-container font-bold text-[10px] sm:text-[11px] flex items-center gap-1.5 shadow-[0_0_12px_rgba(0,255,136,0.3)] max-w-full min-w-0 overflow-hidden';
       if (latestEvalTrade && latestEvalTrade.isWin && latestEvalTrade.tpTier && latestEvalTrade.tpTier.startsWith('TP')) {
-        if (statusText) statusText.innerText = `🟣 BUY TP Hit! (${latestEvalTrade.tpTier}) • Profit: +$${latestEvalTrade.pnl.toFixed(2)} • Breakeven Locked 🔒`;
+        if (statusText) statusText.innerText = `🟣 BUY TP Hit! (${latestEvalTrade.tpTier}) • Profit: +$${latestEvalTrade.pnl.toFixed(2)}`;
       } else {
         const entryP = analysis.candles[latestTagIndex].close;
-        const tp1P = entryP * 1.002;
+        const tp1P = entryP * 1.010;
+        const tp2P = entryP * 1.020;
+        const tp3P = entryP * 1.030;
         const slP = entryP * 0.995;
-        if (statusText) statusText.innerText = `🟢 BUY Active ($${this.formatPrice(entryP)}) • TP1: $${this.formatPrice(tp1P)} (+2%) | SL: $${this.formatPrice(slP)} (-5%)`;
+        if (statusText) statusText.innerText = `🟢 BUY Active ($${this.formatPrice(entryP)}) • TP1: $${this.formatPrice(tp1P)} ($10) | TP2: $${this.formatPrice(tp2P)} ($20) | TP3: $${this.formatPrice(tp3P)} ($30) | SL: $${this.formatPrice(slP)} (-$5)`;
       }
     } else if (latestTag === 'SELL') {
       if (statusBadge) statusBadge.className = 'px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-error/20 border border-error/50 text-error font-bold text-[10px] sm:text-[11px] flex items-center gap-1.5 shadow-[0_0_12px_rgba(255,51,102,0.3)] max-w-full min-w-0 overflow-hidden';
       if (latestEvalTrade && latestEvalTrade.isWin && latestEvalTrade.tpTier && latestEvalTrade.tpTier.startsWith('TP')) {
-        if (statusText) statusText.innerText = `🟣 SELL TP Hit! (${latestEvalTrade.tpTier}) • Profit: +$${latestEvalTrade.pnl.toFixed(2)} • Breakeven Locked 🔒`;
+        if (statusText) statusText.innerText = `🟣 SELL TP Hit! (${latestEvalTrade.tpTier}) • Profit: +$${latestEvalTrade.pnl.toFixed(2)}`;
       } else {
         const entryP = analysis.candles[latestTagIndex].close;
-        const tp1P = entryP * 0.998;
+        const tp1P = entryP * 0.990;
+        const tp2P = entryP * 0.980;
+        const tp3P = entryP * 0.970;
         const slP = entryP * 1.005;
-        if (statusText) statusText.innerText = `🔴 SELL Active ($${this.formatPrice(entryP)}) • TP1: $${this.formatPrice(tp1P)} (+2%) | SL: $${this.formatPrice(slP)} (-5%)`;
+        if (statusText) statusText.innerText = `🔴 SELL Active ($${this.formatPrice(entryP)}) • TP1: $${this.formatPrice(tp1P)} ($10) | TP2: $${this.formatPrice(tp2P)} ($20) | TP3: $${this.formatPrice(tp3P)} ($30) | SL: $${this.formatPrice(slP)} (-$5)`;
       }
     } else {
       if (statusBadge) statusBadge.className = 'px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg bg-white/5 border border-white/10 text-on-surface-variant font-bold text-[10px] sm:text-[11px] flex items-center gap-1.5 max-w-full min-w-0 overflow-hidden';
@@ -1614,8 +1694,8 @@ window.TrendTraderEngine = {
         const displayPair = this.currentPair || `${symbol.toUpperCase().replace('USDT', ' / USDT')}`;
         const entryPrice = candle.close;
         const isBuy = (signalTag === 'BUY');
-        const tp1 = isBuy ? entryPrice * 1.002 : entryPrice * 0.998;
-        const tp2 = isBuy ? entryPrice * 1.010 : entryPrice * 0.990;
+        const tp1 = isBuy ? entryPrice * 1.010 : entryPrice * 0.990;
+        const tp2 = isBuy ? entryPrice * 1.020 : entryPrice * 0.980;
         const tp3 = isBuy ? entryPrice * 1.030 : entryPrice * 0.970;
         const sl = isBuy ? entryPrice * 0.995 : entryPrice * 1.005;
 
@@ -1662,7 +1742,7 @@ window.TrendTraderEngine = {
                   direction: s.type,
                   entryPrice: s.entryPrice,
                   exitPrice: s.exitPrice,
-                  pnl: (ev.level === 'TP3' ? 30.00 : (ev.level === 'TP2' ? 10.00 : (ev.level === 'TP1' ? 2.00 : (ev.level === 'BE' ? 0.00 : (ev.level === 'SL' ? -5.00 : s.pnl)))))
+                  pnl: (ev.level === 'TP3' ? 30.00 : (ev.level === 'TP2' ? 20.00 : (ev.level === 'TP1' ? 10.00 : (ev.level === 'BE' ? 0.00 : (ev.level === 'SL' ? -5.00 : s.pnl)))))
                 };
 
                 if (window.TrendTraderAlerts) {
@@ -1888,9 +1968,9 @@ window.TrendTraderEngine = {
         }
 
         // Calculate % move on this candle (10x Leverage Framework on $100 Margin):
-        // 0.20% price move * 10 = +2.0% ROE (TP1 Hit!)
-        // 1.00% price move * 10 = +10.0% ROE (TP2 Hit!)
-        // 3.00% price move * 10 = +30.0% ROE (TP3 Hit!)
+        // 1.00% price move * 10 = +10.0% ROE ($10.00 TP1 Hit!)
+        // 2.00% price move * 10 = +20.0% ROE ($20.00 TP2 Hit!)
+        // 3.00% price move * 10 = +30.0% ROE ($30.00 TP3 Hit!)
         // -0.50% price move * 10 = -5.0% ROE (-$5.00 SL Hit!)
         let curHighRoe = 0;
         let curCloseRoe = 0;
@@ -1917,18 +1997,21 @@ window.TrendTraderEngine = {
           maxDrawdownPct = curLowDrawdown;
         }
 
-        // Progressive TP milestone triggers (10x Leverage: TP1 +2%, TP2 +10%, TP3 +30%):
-        // Each milestone is claimed sequentially on the exact candle meeting the criteria.
-        // At most one milestone per candle to guarantee clean horizontal progression over time with zero vertical stacking.
-        if (!hitTp1 && curHighRoe >= 2.0) {
+        // Progressive TP milestone triggers (10x Leverage: TP1 +10% ROE [$10], TP2 +20% ROE [$20], TP3 +30% ROE [$30]):
+        // Each milestone is claimed on the exact candle that first penetrates that target price zone.
+        // Highest milestone reached on this bar claims the event, preventing consecutive cascade clutter.
+        if (curHighRoe >= 30.0 && !hitTp3) {
           hitTp1 = true;
-          tpEvents.push({ time: nextC.time, level: 'TP1', text: 'TP1 (+2%) • +$2.00', isBuy });
-        } else if (hitTp1 && !hitTp2 && curHighRoe >= 10.0) {
           hitTp2 = true;
-          tpEvents.push({ time: nextC.time, level: 'TP2', text: 'TP2 (+10%) • +$10.00', isBuy });
-        } else if (hitTp2 && !hitTp3 && curHighRoe >= 30.0) {
           hitTp3 = true;
           tpEvents.push({ time: nextC.time, level: 'TP3', text: 'TP3 (+30%) • +$30.00', isBuy });
+        } else if (curHighRoe >= 20.0 && !hitTp2) {
+          hitTp1 = true;
+          hitTp2 = true;
+          tpEvents.push({ time: nextC.time, level: 'TP2', text: 'TP2 (+20%) • +$20.00', isBuy });
+        } else if (curHighRoe >= 10.0 && !hitTp1) {
+          hitTp1 = true;
+          tpEvents.push({ time: nextC.time, level: 'TP1', text: 'TP1 (+10%) • +$10.00', isBuy });
         }
 
         // Stop Loss Check:
@@ -1983,17 +2066,17 @@ window.TrendTraderEngine = {
         const effPct = Math.max(maxRoePct, finalReturnRoe);
         pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
         reason = `Hit TP3 Super Runner (+${effPct.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
-      } else if (maxRoePct >= 10.0 || finalReturnRoe >= 10.0) {
+      } else if (maxRoePct >= 20.0 || finalReturnRoe >= 20.0) {
         isWin = true;
         isLoss = false;
-        tpTier = 'TP2 (+10%)';
+        tpTier = 'TP2 (+20%)';
         const effPct = Math.max(maxRoePct, finalReturnRoe);
         pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
         reason = `Hit TP2 Runner (+${effPct.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
-      } else if (hitTp1 || maxRoePct >= 2.0) {
+      } else if (hitTp1 || maxRoePct >= 10.0 || finalReturnRoe >= 10.0) {
         isWin = true;
         isLoss = false;
-        tpTier = 'TP1 (+2%)';
+        tpTier = 'TP1 (+10%)';
         const effPct = Math.max(maxRoePct, finalReturnRoe);
         pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
         reason = `Hit TP1 (+${effPct.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
@@ -2610,6 +2693,12 @@ window.TrendTraderEngine = {
       }
     }
     this.smcPriceLines = [];
+    if (this.tradeTargetPriceLines && this.candleSeries) {
+      for (const line of this.tradeTargetPriceLines) {
+        try { this.candleSeries.removePriceLine(line); } catch (e) { }
+      }
+    }
+    this.tradeTargetPriceLines = [];
   },
 
   updateSMCToggleUI: function () {

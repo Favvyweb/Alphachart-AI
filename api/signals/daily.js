@@ -174,14 +174,15 @@ function evaluateDaySignals(candles, dayStartSec, dayEndSec) {
         maxDrawdownPct = curLowDrawdown;
       }
 
-      if (curHighRoe >= 2.0 && !hitTp1) {
-        hitTp1 = true;
-      }
-      if (curHighRoe >= 10.0 && !hitTp2) {
-        hitTp2 = true;
-      }
       if (curHighRoe >= 30.0 && !hitTp3) {
+        hitTp1 = true;
+        hitTp2 = true;
         hitTp3 = true;
+      } else if (curHighRoe >= 20.0 && !hitTp2) {
+        hitTp1 = true;
+        hitTp2 = true;
+      } else if (curHighRoe >= 10.0 && !hitTp1) {
+        hitTp1 = true;
       }
 
       // Stop Loss (-5%)
@@ -217,14 +218,14 @@ function evaluateDaySignals(candles, dayStartSec, dayEndSec) {
       tpTier = 'TP3 (+30%)';
       const effPct = Math.max(maxRoePct, finalReturnRoe);
       pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
-    } else if (maxRoePct >= 10.0 || finalReturnRoe >= 10.0) {
+    } else if (maxRoePct >= 20.0 || finalReturnRoe >= 20.0) {
       isWin = true;
-      tpTier = 'TP2 (+10%)';
+      tpTier = 'TP2 (+20%)';
       const effPct = Math.max(maxRoePct, finalReturnRoe);
       pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
-    } else if (hitTp1 || maxRoePct >= 2.0) {
+    } else if (hitTp1 || maxRoePct >= 10.0 || finalReturnRoe >= 10.0) {
       isWin = true;
-      tpTier = 'TP1 (+2%)';
+      tpTier = 'TP1 (+10%)';
       const effPct = Math.max(maxRoePct, finalReturnRoe);
       pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
     } else if (finalReturnRoe > 0) {
