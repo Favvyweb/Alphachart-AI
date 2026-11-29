@@ -206,37 +206,35 @@ function evaluateDaySignals(candles, dayStartSec, dayEndSec) {
       exitPrice = candles[candles.length - 1].close;
     }
 
-    const finalReturnRoe = isBuy
-      ? ((exitPrice - entryPrice) / entryPrice) * 1000
-      : ((entryPrice - exitPrice) / entryPrice) * 1000;
+    const positionValue = 1000; // $100 Margin * 10x Leverage = $1,000 Position Value
+    const priceChangeRatio = isBuy
+      ? ((exitPrice - entryPrice) / entryPrice)
+      : ((entryPrice - exitPrice) / entryPrice);
+    const finalReturnRoe = priceChangeRatio * 1000;
 
     if (maxRoePct >= 30.0 || finalReturnRoe >= 30.0) {
       isWin = true;
       tpTier = 'TP3 (+30%)';
       const effPct = Math.max(maxRoePct, finalReturnRoe);
-      pnl = Math.round((10.0616 + ((effPct - 2.0) * 2.5876)) * 100) / 100;
+      pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
     } else if (maxRoePct >= 10.0 || finalReturnRoe >= 10.0) {
       isWin = true;
       tpTier = 'TP2 (+10%)';
       const effPct = Math.max(maxRoePct, finalReturnRoe);
-      pnl = Math.round((10.0616 + ((effPct - 2.0) * 2.5876)) * 100) / 100;
+      pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
     } else if (hitTp1 || maxRoePct >= 2.0) {
       isWin = true;
       tpTier = 'TP1 (+2%)';
       const effPct = Math.max(maxRoePct, finalReturnRoe);
-      if (effPct > 2.5) {
-        pnl = Math.round((10.0616 + ((effPct - 2.18) * 2.5876)) * 100) / 100;
-      } else {
-        pnl = 10.06;
-      }
+      pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
     } else if (finalReturnRoe > 0) {
       isWin = true;
       tpTier = `+${finalReturnRoe.toFixed(1)}%`;
-      pnl = Math.max(0.50, Math.round(finalReturnRoe * 100) / 100);
+      pnl = Math.round((positionValue * (finalReturnRoe / 1000)) * 100) / 100;
     } else {
       isLoss = true;
       tpTier = 'SL';
-      pnl = Math.max(-5.00, Math.round(finalReturnRoe * 100) / 100);
+      pnl = Math.max(-5.00, Math.round((positionValue * (finalReturnRoe / 1000)) * 100) / 100);
     }
 
     const dObj = new Date(c.time * 1000);
@@ -345,6 +343,22 @@ async function fetchAndEvaluateDay(cleanPair, timeframe, dateKey, dayNames) {
   };
 }
 
+function sanitizeRecordPnL(record) {
+  if (!record || !Array.isArray(record.evaluatedSignals)) return record;
+  let recomputedPnl = 0;
+  record.evaluatedSignals.forEach(s => {
+    if (s.entryPrice && s.exitPrice && s.entryPrice > 0) {
+      const isBuy = (s.type === 'BUY' || s.type === 'LONG');
+      const ratio = isBuy ? (s.exitPrice - s.entryPrice) / s.entryPrice : (s.entryPrice - s.exitPrice) / s.entryPrice;
+      const realPnl = Math.round(1000 * ratio * 100) / 100;
+      s.pnl = realPnl;
+    }
+    recomputedPnl += (typeof s.pnl === 'number' ? s.pnl : parseFloat(s.pnl || 0));
+  });
+  record.netPnl = Math.round(recomputedPnl * 100) / 100;
+  return record;
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -389,7 +403,9 @@ module.exports = async function handler(req, res) {
     try {
       const dbRecords = await getRangeDailySignalRecords(cleanPair, timeframe, startKey, endKey);
       if (dbRecords && typeof dbRecords === 'object') {
-        Object.assign(results, dbRecords);
+        for (const k of Object.keys(dbRecords)) {
+          results[k] = sanitizeRecordPnL(dbRecords[k]);
+        }
       }
     } catch (e) {
       console.warn('Range DB query error:', e.message);

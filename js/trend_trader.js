@@ -1460,7 +1460,7 @@ window.TrendTraderEngine = {
 
         // TP1 Hit (+2% ROE): Exactly once
         if (highRoe >= 2.0 && !activeTrade.tpEvents.some(e => e.level === 'TP1') && (!window.TrendTraderAlerts || !window.TrendTraderAlerts.hasNotified(tp1Key))) {
-          activeTrade.tpEvents.push({ time: candle.time, level: 'TP1', text: 'TP1 (+2%) • +$10.06', isBuy });
+          activeTrade.tpEvents.push({ time: candle.time, level: 'TP1', text: 'TP1 (+2%) • +$2.00', isBuy });
           if (window.TrendTraderAlerts) window.TrendTraderAlerts.markNotified(tp1Key);
           const p = {
             dedupeKey: tp1Key,
@@ -1470,14 +1470,14 @@ window.TrendTraderEngine = {
             timeframe: this.currentTimeframe || '5m',
             direction: activeTrade.type,
             candleTime: tradeTime,
-            pnl: 10.06
+            pnl: 2.00
           };
           if (window.TrendTraderAlerts) window.TrendTraderAlerts.sendNotification(p);
         }
 
         // TP2 Hit (+10% ROE): Exactly once
         if (highRoe >= 10.0 && !activeTrade.tpEvents.some(e => e.level === 'TP2') && (!window.TrendTraderAlerts || !window.TrendTraderAlerts.hasNotified(tp2Key))) {
-          activeTrade.tpEvents.push({ time: candle.time, level: 'TP2', text: 'TP2 (+10%) • +$30.30', isBuy });
+          activeTrade.tpEvents.push({ time: candle.time, level: 'TP2', text: 'TP2 (+10%) • +$10.00', isBuy });
           if (window.TrendTraderAlerts) window.TrendTraderAlerts.markNotified(tp2Key);
           const p = {
             dedupeKey: tp2Key,
@@ -1487,7 +1487,7 @@ window.TrendTraderEngine = {
             timeframe: this.currentTimeframe || '5m',
             direction: activeTrade.type,
             candleTime: tradeTime,
-            pnl: 30.30
+            pnl: 10.00
           };
           if (window.TrendTraderAlerts) window.TrendTraderAlerts.sendNotification(p);
         }
@@ -1662,7 +1662,7 @@ window.TrendTraderEngine = {
                   direction: s.type,
                   entryPrice: s.entryPrice,
                   exitPrice: s.exitPrice,
-                  pnl: (ev.level === 'TP3' ? 82.05 : (ev.level === 'TP2' ? 30.30 : (ev.level === 'TP1' ? 10.06 : (ev.level === 'BE' ? 0.00 : (ev.level === 'SL' ? -5.00 : s.pnl)))))
+                  pnl: (ev.level === 'TP3' ? 30.00 : (ev.level === 'TP2' ? 10.00 : (ev.level === 'TP1' ? 2.00 : (ev.level === 'BE' ? 0.00 : (ev.level === 'SL' ? -5.00 : s.pnl)))))
                 };
 
                 if (window.TrendTraderAlerts) {
@@ -1740,7 +1740,7 @@ window.TrendTraderEngine = {
     if (isTp1 || isTp2 || isSl) {
       const pnlText = isSl
         ? `-$${Math.abs(signal.pnl || 5.00).toFixed(2)} (-5%)`
-        : `+$${(signal.pnl || (isTp1 ? 10.06 : 30.30)).toFixed(2)} (${isTp1 ? '+2%' : '+10%'})`;
+        : `+$${(signal.pnl || (isTp1 ? 2.00 : 10.00)).toFixed(2)} (${isTp1 ? '+2%' : '+10%'})`;
       const pnlBg = isSl ? 'bg-error/20 text-error border-error/30' : 'bg-primary-container/20 text-primary-container border-primary-container/30';
       bottomRowHtml = `
         <div class="flex items-center gap-2 mt-2 text-[10px] font-mono">
@@ -1816,12 +1816,12 @@ window.TrendTraderEngine = {
 
   /**
    * Clean Real-time Signal Evaluation on $100 investment mark:
-   * - Capital: $100 entered per trade
+   * - Capital: $100 entered per trade at 10x leverage ($1,000 position)
    * - Signal candle closes to confirm entry price
-   * - TP1: +2.0% gain -> Base Win (+$10.06)
-   * - TP2: +10.0% gain -> Major Win (+$30.30)
-   * - TP3: +30.0%+ gain -> Super Runner (+$82.05+)
-   * - SL: -5.0% loss -> Loss (-$5.00) if drops before TP1 or reverses before TP1
+   * - TP1: +2.0% ROE gain -> Base Win (+$2.00)
+   * - TP2: +10.0% ROE gain -> Major Win (+$10.00)
+   * - TP3: +30.0%+ ROE gain -> Super Runner (+$30.00+)
+   * - SL: -5.0% ROE loss -> Loss (-$5.00) if drops before TP1 or reverses before TP1
    * Strictly tracks ONLY the current day (12:00 AM to 11:59 PM)
    */
   calculateDailySignalPerformance: function (candles, tags, psar) {
@@ -1922,13 +1922,13 @@ window.TrendTraderEngine = {
         // At most one milestone per candle to guarantee clean horizontal progression over time with zero vertical stacking.
         if (!hitTp1 && curHighRoe >= 2.0) {
           hitTp1 = true;
-          tpEvents.push({ time: nextC.time, level: 'TP1', text: 'TP1 (+2%) • +$10.06', isBuy });
+          tpEvents.push({ time: nextC.time, level: 'TP1', text: 'TP1 (+2%) • +$2.00', isBuy });
         } else if (hitTp1 && !hitTp2 && curHighRoe >= 10.0) {
           hitTp2 = true;
-          tpEvents.push({ time: nextC.time, level: 'TP2', text: 'TP2 (+10%) • +$30.30', isBuy });
+          tpEvents.push({ time: nextC.time, level: 'TP2', text: 'TP2 (+10%) • +$10.00', isBuy });
         } else if (hitTp2 && !hitTp3 && curHighRoe >= 30.0) {
           hitTp3 = true;
-          tpEvents.push({ time: nextC.time, level: 'TP3', text: 'TP3 (+30%) • +$82.05', isBuy });
+          tpEvents.push({ time: nextC.time, level: 'TP3', text: 'TP3 (+30%) • +$30.00', isBuy });
         }
 
         // Stop Loss Check:
@@ -1967,46 +1967,41 @@ window.TrendTraderEngine = {
       }
 
       // Calculate real ROE % return from Entry to Exit Price (with 10x leverage on $100)
-      const finalReturnRoe = isBuy
-        ? ((exitPrice - entryPrice) / entryPrice) * 1000
-        : ((entryPrice - exitPrice) / entryPrice) * 1000;
+      // Real Exchange Position: $100 Margin * 10x Leverage = $1,000 Position Value
+      const positionValue = 1000;
+      const priceChangeRatio = isBuy
+        ? ((exitPrice - entryPrice) / entryPrice)
+        : ((entryPrice - exitPrice) / entryPrice);
+      const finalReturnRoe = priceChangeRatio * 1000;
 
       // DYNAMIC ACCURATE WIN/LOSS & PnL EVALUATION:
-      // - TP3 (+30%+ ROE): Super Runner
-      // - TP2 (+10%+ ROE): Major Win
-      // - TP1 (+2%+ ROE): Base Win (+$10.06 to +$23.75)
-      // - If positive return (> 0%): WIN!
-      // - If negative return (< 0%): LOSS!
+      // Real exchange PnL = positionValue * priceChangeRatio
       if (maxRoePct >= 30.0 || finalReturnRoe >= 30.0) {
         isWin = true;
         isLoss = false;
         tpTier = 'TP3 (+30%)';
         const effPct = Math.max(maxRoePct, finalReturnRoe);
-        pnl = Math.round((10.0616 + ((effPct - 2.0) * 2.5876)) * 100) / 100;
+        pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
         reason = `Hit TP3 Super Runner (+${effPct.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
       } else if (maxRoePct >= 10.0 || finalReturnRoe >= 10.0) {
         isWin = true;
         isLoss = false;
         tpTier = 'TP2 (+10%)';
         const effPct = Math.max(maxRoePct, finalReturnRoe);
-        pnl = Math.round((10.0616 + ((effPct - 2.0) * 2.5876)) * 100) / 100;
+        pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
         reason = `Hit TP2 Runner (+${effPct.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
       } else if (hitTp1 || maxRoePct >= 2.0) {
         isWin = true;
         isLoss = false;
         tpTier = 'TP1 (+2%)';
         const effPct = Math.max(maxRoePct, finalReturnRoe);
-        if (effPct > 2.5) {
-          pnl = Math.round((10.0616 + ((effPct - 2.18) * 2.5876)) * 100) / 100;
-        } else {
-          pnl = 10.06;
-        }
+        pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
         reason = `Hit TP1 (+${effPct.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
       } else if (finalReturnRoe > 0) {
         isWin = true;
         isLoss = false;
         tpTier = `+${finalReturnRoe.toFixed(1)}%`;
-        pnl = Math.max(0.50, Math.round(finalReturnRoe * 100) / 100);
+        pnl = Math.round((positionValue * (finalReturnRoe / 1000)) * 100) / 100;
         reason = !tradeClosed
           ? `Active In Profit (+${finalReturnRoe.toFixed(1)}%) • Current $${exitPrice.toFixed(2)}`
           : `Closed in Profit (+${finalReturnRoe.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
@@ -2014,7 +2009,7 @@ window.TrendTraderEngine = {
         isWin = false;
         isLoss = true;
         tpTier = 'SL';
-        pnl = Math.max(-5.00, Math.round(finalReturnRoe * 100) / 100);
+        pnl = Math.max(-5.00, Math.round((positionValue * (finalReturnRoe / 1000)) * 100) / 100);
         reason = hitSL
           ? `Hit -5.00% SL ($${exitPrice.toFixed(2)})`
           : `Loss (${finalReturnRoe.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
@@ -3063,12 +3058,12 @@ window.TrendTraderAlerts = {
       body = `Trend Trader Stop flipped BEARISH! Entry: $${entryPrice.toFixed(2)} (${signal.timeframe || '5m'}).\n🎯 TP1: ${tp1Text} | TP2: ${tp2Text}\n🛑 SL: ${slText}\nCandle closed & verified!`;
       toastMsg = `🚨 SELL SIGNAL on ${signal.pair} at $${entryPrice.toFixed(2)}! Confirmed on candle close.`;
     } else if (signal.type === 'TP1') {
-      const profit = signal.pnl ? `+$${signal.pnl.toFixed(2)}` : '+$10.06';
+      const profit = signal.pnl ? `+$${signal.pnl.toFixed(2)}` : '+$2.00';
       title = `🎯 TP1 HIT (+2%): ${signal.pair}`;
       body = `Take Profit 1 achieved at $${entryPrice.toFixed(2)} (+2.0% gain)! Profit: ${profit}. First target secured!`;
       toastMsg = `🎯 TP1 HIT on ${signal.pair} at $${entryPrice.toFixed(2)}! Profit: ${profit} (+2%)`;
     } else if (signal.type === 'TP2') {
-      const profit = signal.pnl ? `+$${signal.pnl.toFixed(2)}` : '+$30.30';
+      const profit = signal.pnl ? `+$${signal.pnl.toFixed(2)}` : '+$10.00';
       title = `🎯🎯 TP2 HIT (+10%): ${signal.pair}`;
       body = `Take Profit 2 achieved at $${entryPrice.toFixed(2)} (+10.0% gain)! Profit: ${profit}. Super runner secured!`;
       toastMsg = `🎯🎯 TP2 HIT on ${signal.pair} at $${entryPrice.toFixed(2)}! Profit: ${profit} (+10%)`;
@@ -3252,10 +3247,10 @@ window.TrendTraderAlerts = {
     let pnl = 0;
     if (type === 'TP1') {
       testPrice = tp1;
-      pnl = 10.06;
+      pnl = 2.00;
     } else if (type === 'TP2') {
       testPrice = tp2;
-      pnl = 30.30;
+      pnl = 10.00;
     } else if (type === 'SL') {
       testPrice = sl;
       pnl = -5.00;

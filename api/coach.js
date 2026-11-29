@@ -71,7 +71,7 @@ function computeMetrics(trades = []) {
     if (!isNaN(num)) {
       pnlVal = rawPnl.includes('-') ? -Math.abs(num) : Math.abs(num);
     } else {
-      pnlVal = t.isProfit ? 10.06 : -5.0;
+      pnlVal = t.isProfit ? 10.00 : -5.0;
     }
 
     pairStats[pair].netPnl += pnlVal;

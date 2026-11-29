@@ -883,6 +883,16 @@ window.MonthlyResultModule = {
   viewMode: 'all7', // 'all7' (Mon-Sun, 7 Days default) or 'weekdays' (Mon-Fri)
 
   init: function () {
+    // Clear legacy v1 signals cache with artificial regression PnL
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key && (key.includes('daily_signals_cache') && !key.endsWith('_v2'))) {
+          localStorage.removeItem(key);
+        }
+      }
+    } catch (e) { }
+
     const favs = (window.FavoritesManager && typeof window.FavoritesManager.getFavorites === 'function')
       ? window.FavoritesManager.getFavorites()
       : ['BTC', 'ETH', 'SOL', 'AAVE'];
@@ -1001,8 +1011,8 @@ window.MonthlyResultModule = {
   loadCachedSignalsForPair: function () {
     const cleanPair = (this.selectedPair || 'BTC/USDT').replace(/[\s\-_/]/g, '').toUpperCase();
     try {
-      const raw = localStorage.getItem(`alphachart_daily_signals_cache_${cleanPair}_v1`) ||
-        (cleanPair === 'BTCUSDT' ? localStorage.getItem('alphachart_daily_signals_cache_v1') : null);
+      const raw = localStorage.getItem(`alphachart_daily_signals_cache_${cleanPair}_v2`) ||
+        (cleanPair === 'BTCUSDT' ? localStorage.getItem('alphachart_daily_signals_cache_v2') : null);
       this.dailySignalsCache = raw ? JSON.parse(raw) : {};
       this.dailySignalsCachePair = cleanPair;
     } catch (e) {
@@ -1044,7 +1054,7 @@ window.MonthlyResultModule = {
         }
         Object.assign(this.dailySignalsCache, data.records);
         try {
-          localStorage.setItem(`alphachart_daily_signals_cache_${cleanPair}_v1`, JSON.stringify(this.dailySignalsCache));
+          localStorage.setItem(`alphachart_daily_signals_cache_${cleanPair}_v2`, JSON.stringify(this.dailySignalsCache));
         } catch (e) { }
         this.updatePreviewPill();
         if (typeof this.render === 'function') {
@@ -1196,8 +1206,8 @@ window.MonthlyResultModule = {
         ? this.dailySignalsCache
         : (() => {
           try {
-            const raw = localStorage.getItem(`alphachart_daily_signals_cache_${cleanPair}_v1`) ||
-              (cleanPair === 'BTCUSDT' ? localStorage.getItem('alphachart_daily_signals_cache_v1') : null);
+            const raw = localStorage.getItem(`alphachart_daily_signals_cache_${cleanPair}_v2`) ||
+              (cleanPair === 'BTCUSDT' ? localStorage.getItem('alphachart_daily_signals_cache_v2') : null);
             return raw ? JSON.parse(raw) : null;
           } catch (e) { return null; }
         })();
