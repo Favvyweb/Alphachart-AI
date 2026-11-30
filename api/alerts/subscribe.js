@@ -30,14 +30,15 @@ module.exports = async function handler(req, res) {
       try { body = JSON.parse(body); } catch (e) { }
     }
 
-    const { subscription, pair, timeframe } = body || {};
+    const { subscription, pair, pairs, timeframe } = body || {};
 
     if (!subscription || !subscription.endpoint) {
       return res.status(400).json({ error: 'Valid PushSubscription required.' });
     }
 
     const isDbConnected = Boolean(getDatabaseUrl());
-    await saveSubscription(subscription, pair || 'AAVE / USDT', timeframe || '5m');
+    const favoriteList = Array.isArray(pairs) ? pairs : (pairs ? String(pairs).split(',') : (pair ? [pair] : ['BTC']));
+    await saveSubscription(subscription, favoriteList, timeframe || '5m');
 
     return res.status(200).json({
       success: true,

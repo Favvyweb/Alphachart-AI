@@ -7,21 +7,67 @@ const { webpush, getSubscriptions, removeSubscription, hasSentEvent, markSentEve
 // Deduplication map to ensure each candle's signal is notified exactly ONCE
 global._sentSignalKeys = global._sentSignalKeys || new Set();
 
-const MONITORED_PAIRS = ['AAVEUSDT', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
+async function fetchCandlesForSymbol(symbol, interval = '5m', limit = 100) {
+  const baseSymbol = symbol.replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').toUpperCase();
 
-async function fetchBinanceCandles(symbol, interval = '5m', limit = 100) {
-  const url = `https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Binance error ${res.status}`);
-  const raw = await res.json();
-  return raw.map(k => ({
-    time: Math.floor(k[0] / 1000),
-    open: parseFloat(k[1]),
-    high: parseFloat(k[2]),
-    low: parseFloat(k[3]),
-    close: parseFloat(k[4]),
-    volume: parseFloat(k[5])
-  }));
+  // 1. Try Binance USDⓈ-M Futures (fapi)
+  try {
+    const fUrl = `https://fapi.binance.com/fapi/v1/klines?symbol=${baseSymbol}USDT&interval=${interval}&limit=${limit}`;
+    const res = await fetch(fUrl);
+    if (res.ok) {
+      const raw = await res.json();
+      if (Array.isArray(raw) && raw.length >= 10) {
+        return raw.map(k => ({
+          time: Math.floor(k[0] / 1000),
+          open: parseFloat(k[1]),
+          high: parseFloat(k[2]),
+          low: parseFloat(k[3]),
+          close: parseFloat(k[4]),
+          volume: parseFloat(k[5] || 0)
+        }));
+      }
+    }
+  } catch (e) { }
+
+  // 2. Try Binance Spot
+  try {
+    const sUrl = `https://data-api.binance.vision/api/v3/klines?symbol=${baseSymbol}USDT&interval=${interval}&limit=${limit}`;
+    const res = await fetch(sUrl);
+    if (res.ok) {
+      const raw = await res.json();
+      if (Array.isArray(raw) && raw.length >= 10) {
+        return raw.map(k => ({
+          time: Math.floor(k[0] / 1000),
+          open: parseFloat(k[1]),
+          high: parseFloat(k[2]),
+          low: parseFloat(k[3]),
+          close: parseFloat(k[4]),
+          volume: parseFloat(k[5] || 0)
+        }));
+      }
+    }
+  } catch (e) { }
+
+  // 3. Try Bybit Linear Futures
+  try {
+    const bUrl = `https://api.bytick.com/v5/market/kline?category=linear&symbol=${baseSymbol}USDT&interval=5&limit=${limit}`;
+    const res = await fetch(bUrl);
+    if (res.ok) {
+      const raw = await res.json();
+      if (raw && raw.result && Array.isArray(raw.result.list) && raw.result.list.length >= 10) {
+        return raw.result.list.map(k => ({
+          time: Math.floor(parseInt(k[0], 10) / 1000),
+          open: parseFloat(k[1]),
+          high: parseFloat(k[2]),
+          low: parseFloat(k[3]),
+          close: parseFloat(k[4]),
+          volume: parseFloat(k[5] || 0)
+        })).reverse();
+      }
+    }
+  } catch (e) { }
+
+  return null;
 }
 
 function calculateATR(candles, period = 14) {
@@ -209,11 +255,27 @@ module.exports = async function handler(req, res) {
     });
   }
 
+  // Dynamically collect ALL unique favorite coins across active user subscriptions
+  const allSubscribedSymbols = new Set();
+  for (const sub of subscriptions) {
+    const rawPairs = sub.pairs || sub.pair || 'BTC';
+    const list = Array.isArray(rawPairs) ? rawPairs : String(rawPairs).split(',');
+    for (const item of list) {
+      if (!item) continue;
+      const clean = item.replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').toUpperCase();
+      if (clean) allSubscribedSymbols.add(clean);
+    }
+  }
+
+  if (allSubscribedSymbols.size === 0) allSubscribedSymbols.add('BTC');
+  const monitoredPairs = Array.from(allSubscribedSymbols).map(s => `${s}USDT`);
+
   const newTriggers = [];
 
-  for (const sym of MONITORED_PAIRS) {
+  for (const sym of monitoredPairs) {
     try {
-      const candles = await fetchBinanceCandles(sym, '5m', 80);
+      const candles = await fetchCandlesForSymbol(sym, '5m', 80);
+      if (!candles || candles.length < 30) continue;
       const signals = evaluateSignals(candles, sym);
 
       // Inspect confirmed closed candles (safely covers last 2 closed candles so no jitter misses an event)
@@ -230,7 +292,8 @@ module.exports = async function handler(req, res) {
           await markSentEvent(dedupeKey);
           newTriggers.push({
             symbol: sym,
-            pairFormatted: sym.replace('USDT', ' / USDT'),
+            baseSymbol: sym.replace(/USDT$/i, '').toUpperCase(),
+            pairFormatted: sym.replace(/USDT$/i, ' / USDT'),
             ...sig
           });
         }
@@ -240,7 +303,7 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  // Dispatch Web Push to all registered devices for each new trigger
+  // Dispatch Web Push ONLY to subscribers who have this specific coin in their favorites!
   let sentCount = 0;
   for (const trig of newTriggers) {
     const isBuy = trig.type === 'BUY';
@@ -274,7 +337,17 @@ module.exports = async function handler(req, res) {
       signal: trig
     });
 
-    await Promise.all(subscriptions.map(async (sub) => {
+    // STRICT FAVORITE FILTER: Only send push alert to subscriptions containing this exact coin!
+    const matchingSubs = subscriptions.filter(sub => {
+      const rawPairs = sub.pairs || sub.pair || '';
+      const list = Array.isArray(rawPairs) ? rawPairs : String(rawPairs).split(',');
+      return list.some(item => {
+        const clean = item.replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').toUpperCase();
+        return clean === trig.baseSymbol;
+      });
+    });
+
+    await Promise.all(matchingSubs.map(async (sub) => {
       try {
         await webpush.sendNotification(sub, payload);
         sentCount++;

@@ -1144,14 +1144,20 @@ window.TrendTraderEngine = {
             if (existing.isEntry) continue;
 
             if (existing.isTp && isTp) {
-              // Combine milestones on the same candle into clean span:
-              // e.g. TP1 + TP2 -> 'TP1-2', TP1 + TP2 + TP3 -> 'TP1-3', TP2 + TP3 -> 'TP2-3'
+              // Combine milestones on the same candle cleanly:
+              // e.g. TP1 + TP2 -> 'TP1 & TP2', TP1 + TP2 + TP3 -> 'TP1 - TP3', TP2 + TP3 -> 'TP2 & TP3'
               const levels = existing.levels || [existing.level];
               if (!levels.includes(ev.level)) levels.push(ev.level);
               levels.sort();
               const minTp = levels[0];
               const maxTp = levels[levels.length - 1];
-              existing.text = (minTp === maxTp) ? minTp : `${minTp}-${maxTp.replace('TP', '')}`;
+              if (minTp === maxTp) {
+                existing.text = minTp;
+              } else if (levels.length === 2) {
+                existing.text = `${minTp} & ${maxTp}`;
+              } else {
+                existing.text = `${minTp} - ${maxTp}`;
+              }
               existing.levels = levels;
               existing.level = maxTp; // Use highest tier color and priority
             } else {
@@ -1731,6 +1737,12 @@ window.TrendTraderEngine = {
    */
   showInstantSignalBanner: function (signal) {
     if (!signal) return;
+
+    // STRICT FAVORITE FILTER: Only display in-app alert banner for coins currently in favorites!
+    if (!signal.isTest && window.TrendTraderAlerts && !window.TrendTraderAlerts.isFavoriteCoin(signal.pair || signal.symbol)) {
+      return;
+    }
+
     const isBuy = signal.type === 'BUY';
     const isSell = signal.type === 'SELL';
     const isTp1 = signal.type === 'TP1';
@@ -2848,6 +2860,39 @@ window.TrendTraderAlerts = {
     } catch (e) { }
   },
 
+  getMonitoredFavorites: function () {
+    if (window.FavoritesManager && typeof window.FavoritesManager.getFavorites === 'function') {
+      const favs = window.FavoritesManager.getFavorites();
+      if (Array.isArray(favs) && favs.length > 0) return favs;
+    }
+    try {
+      const stored = JSON.parse(localStorage.getItem('alphachart_favorites') || '[]');
+      if (Array.isArray(stored) && stored.length > 0) return stored;
+    } catch (e) { }
+    return ['BTC'];
+  },
+
+  isFavoriteCoin: function (symbolOrPair) {
+    if (!symbolOrPair) return false;
+    const clean = String(symbolOrPair).toUpperCase().replace(/\.P$/i, '').replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').trim();
+    const favs = this.getMonitoredFavorites();
+    return favs.some(f => {
+      const fClean = String(f).toUpperCase().replace(/\.P$/i, '').replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').trim();
+      return fClean === clean;
+    });
+  },
+
+  syncFavorites: function (favs) {
+    const list = favs || this.getMonitoredFavorites();
+    console.log('[TrendTraderAlerts] Dynamically syncing notifications to favorites:', list);
+    if (this.isAlertsEnabled()) {
+      this.startBackgroundMonitor();
+    }
+    if ('Notification' in window && Notification.permission === 'granted') {
+      this.subscribeToCloudPush(list).catch(() => { });
+    }
+  },
+
   isAlertsEnabled: function () {
     const val = localStorage.getItem(this.STORAGE_KEY);
     return val !== 'false'; // Defaults to true (Active!)
@@ -2857,8 +2902,7 @@ window.TrendTraderAlerts = {
     localStorage.setItem(this.STORAGE_KEY, val ? 'true' : 'false');
     if (val) {
       this.initAudioUnlock();
-      const pair = (window.TrendTraderEngine && window.TrendTraderEngine.currentPair) || 'AAVE / USDT';
-      this.startBackgroundMonitor(pair, '5m');
+      this.startBackgroundMonitor();
     } else {
       this.stopBackgroundMonitor();
     }
@@ -2878,16 +2922,21 @@ window.TrendTraderAlerts = {
       });
     }
 
+    // React immediately when favorite coins are added or removed
+    window.addEventListener('alphachart:favorites_changed', (e) => {
+      const favs = e.detail && e.detail.favorites;
+      this.syncFavorites(favs);
+    });
+
     if (this.isAlertsEnabled()) {
-      const defaultPair = (window.TrendTraderEngine && window.TrendTraderEngine.currentPair) || 'AAVE / USDT';
-      this.startBackgroundMonitor(defaultPair, '5m');
+      this.startBackgroundMonitor();
     }
   },
 
   /**
    * Registers device with 24/7 Cloud Web Push service (VAPID) so notifications arrive when app is closed
    */
-  subscribeToCloudPush: async function () {
+  subscribeToCloudPush: async function (favList) {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
       return false;
     }
@@ -2920,7 +2969,7 @@ window.TrendTraderAlerts = {
       }
 
       if (sub) {
-        const pair = (window.TrendTraderEngine && window.TrendTraderEngine.currentPair) || (window.ScannerModule && window.ScannerModule.fullChartPair) || 'AAVE / USDT';
+        const favorites = favList || this.getMonitoredFavorites();
         const tf = (window.TrendTraderEngine && window.TrendTraderEngine.currentTimeframe) || '5m';
 
         await fetch('/api/alerts/subscribe', {
@@ -2928,15 +2977,19 @@ window.TrendTraderAlerts = {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             subscription: sub,
-            pair,
+            pairs: favorites,
             timeframe: tf
           })
         });
 
-        console.log('[AlphaChart AI] 24/7 Cloud Background Push Subscription Registered!');
+        console.log('[AlphaChart AI] 24/7 Cloud Background Push registered for favorites:', favorites);
         return true;
       }
     } catch (err) {
+      console.warn('[AlphaChart AI] Cloud push subscription note:', err);
+      return false;
+    }
+  },
       console.warn('[AlphaChart AI] Cloud push subscription note:', err);
       return false;
     }
@@ -3089,6 +3142,15 @@ window.TrendTraderAlerts = {
   sendNotification: function (signal) {
     if (!signal) return;
 
+    // STRICT FAVORITE FILTER: Only receive notifications for coins currently in favorites!
+    if (!signal.isTest) {
+      const sym = signal.pair || signal.symbol || '';
+      if (!this.isFavoriteCoin(sym)) {
+        console.log(`[TrendTraderAlerts] Notification suppressed (not in favorites): ${sym}`);
+        return;
+      }
+    }
+
     // Deduplication Key: Guarantee each event is notified EXACTLY ONCE!
     const cleanPair = (signal.pair || 'UNKNOWN').replace(/[\s\-_/]/g, '').toUpperCase();
     const eventTime = signal.candleTime || signal.time || Math.floor(Date.now() / 60000);
@@ -3208,58 +3270,44 @@ window.TrendTraderAlerts = {
     } catch (e) { }
   },
 
-  startBackgroundMonitor: function (pairName = 'AAVE / USDT', interval = '5m') {
-    if (this._bgMonitorActive && this._bgPair === pairName && this._bgInterval === interval) return;
+  startBackgroundMonitor: function (interval = '5m') {
     this.stopBackgroundMonitor();
+    if (!this.isAlertsEnabled()) return;
 
-    let cleanSymbol = 'aaveusdt';
-    if (pairName) {
-      const raw = pairName.toLowerCase().replace(/[\s\-_/]/g, '');
-      if (raw.endsWith('usdt') || raw.endsWith('usdc') || raw.endsWith('busd')) {
-        cleanSymbol = raw;
-      } else if (raw.endsWith('usd')) {
-        cleanSymbol = `${raw.replace(/usd$/, '')}usdt`;
-      } else {
-        cleanSymbol = `${raw}usdt`;
-      }
-    }
+    const favorites = this.getMonitoredFavorites();
+    if (!favorites || favorites.length === 0) return;
 
     let binanceInterval = '5m';
     if (interval === '60' || interval === '1h') binanceInterval = '1h';
     else if (interval === '15' || interval === '15m') binanceInterval = '15m';
 
-    this._bgPair = pairName;
     this._bgInterval = interval;
     this._bgMonitorActive = true;
 
-    // Pre-load candles ONLY if TrendTraderEngine matches this pair and is empty
-    if (window.TrendTraderEngine) {
-      const activeEngPair = (window.TrendTraderEngine.currentPair || '').toUpperCase().replace(/[\s\-_/]/g, '');
-      const bgSym = cleanSymbol.toUpperCase();
-      if ((!activeEngPair || activeEngPair === bgSym) && (!window.TrendTraderEngine.lastCandles || window.TrendTraderEngine.lastCandles.length < 30)) {
-        window.TrendTraderEngine.fetchCandles(cleanSymbol, binanceInterval).then(candles => {
-          if (candles && candles.length) {
-            window.TrendTraderEngine.lastCandles = candles;
-            const analysis = window.TrendTraderEngine.analyzeCandles(candles);
-            if (analysis) {
-              window.TrendTraderEngine.lastAnalysis = analysis;
-            }
-          }
-        }).catch(() => { });
-      }
-    }
+    // Multi-stream combined WebSocket for all active favorite coins
+    const streamNames = favorites.map(f => {
+      const clean = String(f).toLowerCase().replace(/[\s\-_/.]/g, '').replace(/usdt$/i, '').replace(/usd$/i, '');
+      return `${clean}usdt@kline_${binanceInterval}`;
+    });
 
-    // Connect to WebSocket stream for candle close events
-    const wsUrl = `wss://data-stream.binance.vision/ws/${cleanSymbol}@kline_${binanceInterval}`;
+    const wsUrl = `wss://data-stream.binance.vision/stream?streams=${streamNames.join('/')}`;
     try {
       this._bgWs = new WebSocket(wsUrl);
 
       this._bgWs.onmessage = async (event) => {
         try {
           const msg = JSON.parse(event.data);
-          if (msg && msg.e === 'kline' && msg.k && msg.k.x === true) {
-            // A candle just closed!
-            const k = msg.k;
+          const payload = msg.data || msg;
+          if (!payload || !payload.k) return;
+          const k = payload.k;
+          const symbol = (payload.s || k.s || '').toUpperCase();
+          const baseSymbol = symbol.replace(/USDT$/i, '');
+
+          // Strictly drop if coin was removed from favorites
+          if (!this.isFavoriteCoin(baseSymbol)) return;
+
+          // When a candle closes on any favorite coin
+          if (k.x === true) {
             const closedCandle = {
               time: Math.floor(k.t / 1000),
               open: parseFloat(k.o),
@@ -3269,13 +3317,11 @@ window.TrendTraderAlerts = {
               volume: parseFloat(k.v)
             };
 
-            // Evaluate signal via TrendTraderEngine ONLY if it matches the current active chart pair!
-            if (window.TrendTraderEngine) {
-              const curEngineSym = (window.TrendTraderEngine.currentPair || '').toUpperCase().replace(/[\s\-_/]/g, '');
-              const incomingClean = cleanSymbol.toUpperCase();
-              if (curEngineSym === incomingClean || curEngineSym.includes(incomingClean) || incomingClean.includes(curEngineSym)) {
-                window.TrendTraderEngine.onCandleClosed(cleanSymbol, binanceInterval, closedCandle);
-              }
+            const curEngineSym = (window.TrendTraderEngine && window.TrendTraderEngine.currentPair || '').toUpperCase().replace(/[\s\-_/]/g, '').replace(/USDT$/i, '');
+            if (curEngineSym === baseSymbol) {
+              window.TrendTraderEngine.onCandleClosed(baseSymbol, binanceInterval, closedCandle);
+            } else {
+              this.evaluateBackgroundCandleClose(baseSymbol, binanceInterval, closedCandle);
             }
           }
         } catch (e) { }
@@ -3284,12 +3330,50 @@ window.TrendTraderAlerts = {
       this._bgWs.onclose = () => {
         if (this._bgMonitorActive) {
           setTimeout(() => {
-            if (this._bgMonitorActive) this.startBackgroundMonitor(this._bgPair, this._bgInterval);
+            if (this._bgMonitorActive) this.startBackgroundMonitor(this._bgInterval);
           }, 4000);
         }
       };
     } catch (err) {
       console.warn('Background monitor WS error:', err);
+    }
+  },
+
+  evaluateBackgroundCandleClose: async function (baseSymbol, interval, candle) {
+    if (!this.isFavoriteCoin(baseSymbol)) return;
+    try {
+      if (!window.TrendTraderEngine) return;
+      const res = await window.TrendTraderEngine.fetchCandles(baseSymbol, interval);
+      const candles = res && res.candles ? res.candles : (Array.isArray(res) ? res : null);
+      if (!candles || candles.length < 30) return;
+
+      const analysis = window.TrendTraderEngine.analyzeCandles(candles);
+      if (!analysis || !analysis.tags || analysis.tags.length === 0) return;
+
+      const lastIdx = candles.length - 1;
+      const lastTag = analysis.tags[lastIdx];
+      const prevTag = analysis.tags[lastIdx - 1];
+      const confirmedTag = lastTag || prevTag;
+
+      if (confirmedTag === 'BUY' || confirmedTag === 'SELL') {
+        const trigCandle = lastTag ? candles[lastIdx] : candles[lastIdx - 1];
+        const displayPair = `${baseSymbol} / USDT`;
+        const dedupeKey = `${baseSymbol}USDT_${trigCandle.time}_${confirmedTag}`;
+
+        if (!this.hasNotified(dedupeKey)) {
+          this.sendNotification({
+            dedupeKey,
+            type: confirmedTag,
+            pair: displayPair,
+            price: trigCandle.close,
+            time: trigCandle.time,
+            candleTime: trigCandle.time,
+            timeframe: interval
+          });
+        }
+      }
+    } catch (e) {
+      console.warn(`[Background Evaluation Error] ${baseSymbol}:`, e);
     }
   },
 

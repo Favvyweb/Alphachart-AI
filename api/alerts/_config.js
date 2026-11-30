@@ -66,11 +66,13 @@ async function getDbClient() {
         endpoint TEXT UNIQUE NOT NULL,
         p256dh TEXT NOT NULL,
         auth TEXT NOT NULL,
-        pair TEXT DEFAULT 'AAVE / USDT',
+        pair TEXT DEFAULT 'BTC / USDT',
+        pairs TEXT DEFAULT 'BTC / USDT',
         timeframe TEXT DEFAULT '5m',
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         last_notified_at TIMESTAMP WITH TIME ZONE DEFAULT NULL
       );
+      ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS pairs TEXT;
     `);
 
     // Ensure alert_sent_events table exists to guarantee strict 1-shot alerts
@@ -102,24 +104,28 @@ async function getDbClient() {
   }
 }
 
-async function saveSubscription(sub, pair = 'AAVE / USDT', timeframe = '5m') {
+async function saveSubscription(sub, pairs = 'BTC / USDT', timeframe = '5m') {
   if (!sub || !sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) {
     throw new Error('Invalid PushSubscription payload.');
   }
+
+  const rawPairs = Array.isArray(pairs) ? pairs.join(',') : String(pairs || 'BTC / USDT');
+  const firstPair = Array.isArray(pairs) ? (pairs[0] || 'BTC / USDT') : (rawPairs.split(',')[0] || 'BTC / USDT');
 
   const client = await getDbClient();
   if (client) {
     try {
       await client.query(`
-        INSERT INTO push_subscriptions (endpoint, p256dh, auth, pair, timeframe, last_notified_at)
-        VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
+        INSERT INTO push_subscriptions (endpoint, p256dh, auth, pair, pairs, timeframe, last_notified_at)
+        VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
         ON CONFLICT (endpoint) DO UPDATE SET
           p256dh = EXCLUDED.p256dh,
           auth = EXCLUDED.auth,
           pair = EXCLUDED.pair,
+          pairs = EXCLUDED.pairs,
           timeframe = EXCLUDED.timeframe,
           last_notified_at = CURRENT_TIMESTAMP;
-      `, [sub.endpoint, sub.keys.p256dh, sub.keys.auth, pair, timeframe]);
+      `, [sub.endpoint, sub.keys.p256dh, sub.keys.auth, firstPair, rawPairs, timeframe]);
     } finally {
       await client.end().catch(() => { });
     }
@@ -128,7 +134,8 @@ async function saveSubscription(sub, pair = 'AAVE / USDT', timeframe = '5m') {
     global._pushSubscriptionsMemory.set(sub.endpoint, {
       endpoint: sub.endpoint,
       keys: sub.keys,
-      pair,
+      pair: firstPair,
+      pairs: rawPairs,
       timeframe,
       updatedAt: Date.now()
     });
@@ -140,11 +147,12 @@ async function getSubscriptions() {
   const client = await getDbClient();
   if (client) {
     try {
-      const res = await client.query(`SELECT endpoint, p256dh, auth, pair, timeframe FROM push_subscriptions`);
+      const res = await client.query(`SELECT endpoint, p256dh, auth, pair, pairs, timeframe FROM push_subscriptions`);
       return res.rows.map(r => ({
         endpoint: r.endpoint,
         keys: { p256dh: r.p256dh, auth: r.auth },
         pair: r.pair,
+        pairs: r.pairs || r.pair || 'BTC',
         timeframe: r.timeframe
       }));
     } finally {
@@ -153,7 +161,10 @@ async function getSubscriptions() {
   }
 
   // Memory fallback
-  return Array.from(global._pushSubscriptionsMemory.values());
+  return Array.from(global._pushSubscriptionsMemory.values()).map(r => ({
+    ...r,
+    pairs: r.pairs || r.pair || 'BTC'
+  }));
 }
 
 async function removeSubscription(endpoint) {

@@ -85,6 +85,9 @@ window.FavoritesManager = {
         window.MonthlyResultModule.updatePreviewPill();
       }
     }
+    if (window.TrendTraderAlerts && typeof window.TrendTraderAlerts.syncFavorites === 'function') {
+      window.TrendTraderAlerts.syncFavorites(this.getFavorites());
+    }
     try {
       window.dispatchEvent(new CustomEvent('alphachart:favorites_changed', {
         detail: { favorites: this.getFavorites() }
