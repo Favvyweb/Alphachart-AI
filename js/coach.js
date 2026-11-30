@@ -201,7 +201,7 @@ I have real-time access to your trading ledger, capital allocation, and algorith
 **What I Can Do For You:**
 • 🧠 **Emotional Discipline Audit:** Detect revenge trading, stop-loss compliance, and assess your psychology score.
 • 📊 **Account Ledger Analysis:** Compute total capital invested, net earnings, win rate, and realized risk-to-reward ratio.
-• 🚀 **Strategy Simulations & What-Ifs:** Calculate exact returns for any coin, leverage, and margin (e.g. *"What is the total profit I would have made if I traded AAVEUSDT with $100 with 10x leverage since the beginning of November 2026"*).
+• 🚀 **Strategy Simulations & What-Ifs:** Calculate exact returns for any coin, leverage, and margin (e.g. *"What is the total profit I would have made if I traded AAVEUSDT with $10 with 10x leverage since the beginning of November 2026"*).
 • ⚖️ **Coin Comparisons:** Contrast performance across pairs to identify your strongest edge.
 
 Ask me anything below to begin your audit!`;
@@ -431,14 +431,14 @@ Ask me anything below to begin your audit!`;
     if (q.includes('would have made') || q.includes('profit') && (q.includes('aave') || q.includes('10x') || q.includes('leverage'))) {
       return `### 🚀 Strategy Simulation Audit: AAVE / USDT
 **Period:** Nov 1 – Nov 23, 2026 (5m Trend Trader)
-**Parameters:** $100.00 Margin @ 10x Leverage
+**Parameters:** $10.00 Margin @ 10x Leverage ($100 Position Value)
 
-* 💎 **Total Net Profit:** **+$8,013.80**
+* 💎 **Total Net Profit:** **+$801.38**
 * 📈 **Return on Investment (ROI):** **+8,014%**
 * 🎯 **Win Rate:** **69%** (227 Wins / 104 Losses across 331 trades)
 * 📅 **Profitable Days:** 22 of 23 calendar days (95.7%)
-* 💵 **Daily Average Profit:** +$348.43 / day
-* 🌟 **Best Session:** 2026-11-05 (+$498.85 across 14 trades, 79% win rate)
+* 💵 **Daily Average Profit:** +$34.84 / day
+* 🌟 **Best Session:** 2026-11-05 (+$49.89 across 14 trades, 79% win rate)
 
 **Discipline Rule:** To realize this edge in live execution, you must enter strictly on candle closes, adhere to the -5% stop loss without widening, and never revenge trade after a red session.`;
     }

@@ -125,7 +125,7 @@ function evaluateSignals(candles, symbol = 'BTCUSDT') {
     const isFlipBull = (t === 1 && pt === -1);
     const isFlipBear = (t === -1 && pt === 1);
 
-    // Active trade TP / SL milestones (10x Leverage on $100 Margin: TP1 +10%, TP2 +20%, TP3 +30%, SL -5%)
+    // Active trade TP / SL milestones (10x Leverage on $10 Margin: TP1 +10%, TP2 +20%, TP3 +30%, SL -5%)
     if (activeTrade === 'BUY') {
       const roeHigh = ((cur.high - entryPrice) / entryPrice) * 1000;
       const roeLow = ((cur.low - entryPrice) / entryPrice) * 1000;
@@ -140,6 +140,7 @@ function evaluateSignals(candles, symbol = 'BTCUSDT') {
       if (roeHigh >= 30.0 && !tp3Hit) {
         tp3Hit = true;
         signals.push({ type: 'TP3', time: cur.time, price: cur.high, direction: 'BUY' });
+        activeTrade = null;
       }
       if (roeLow <= -5.0 && !tp1Hit) {
         signals.push({ type: 'SL', time: cur.time, price: entryPrice * 0.995, direction: 'BUY' });
@@ -159,6 +160,7 @@ function evaluateSignals(candles, symbol = 'BTCUSDT') {
       if (roeHigh >= 30.0 && !tp3Hit) {
         tp3Hit = true;
         signals.push({ type: 'TP3', time: cur.time, price: cur.low, direction: 'SELL' });
+        activeTrade = null;
       }
       if (roeLow <= -5.0 && !tp1Hit) {
         signals.push({ type: 'SL', time: cur.time, price: entryPrice * 1.005, direction: 'SELL' });
@@ -243,7 +245,7 @@ module.exports = async function handler(req, res) {
   for (const trig of newTriggers) {
     const isBuy = trig.type === 'BUY';
     const isSell = trig.type === 'SELL';
-    const isTp = trig.type === 'TP1' || trig.type === 'TP2';
+    const isTp = trig.type === 'TP1' || trig.type === 'TP2' || trig.type === 'TP3';
     const isSl = trig.type === 'SL';
 
     let title = '';
@@ -251,16 +253,17 @@ module.exports = async function handler(req, res) {
 
     if (isBuy) {
       title = `🟢 BUY Signal Confirmed! ${trig.pairFormatted}`;
-      body = `Entry: $${trig.price.toFixed(2)} • TP1: +2% | SL: -5% • Live Instant Alert`;
+      body = `Entry: $${trig.price.toFixed(2)} • TP1: $1.00 (+1%) | TP2: $2.00 (+2%) | TP3: $3.00 (+3%) | SL: -$0.50 (-0.5%) • Live Instant Alert`;
     } else if (isSell) {
       title = `🔴 SELL Signal Confirmed! ${trig.pairFormatted}`;
-      body = `Entry: $${trig.price.toFixed(2)} • TP1: +2% | SL: -5% • Live Instant Alert`;
+      body = `Entry: $${trig.price.toFixed(2)} • TP1: $1.00 (+1%) | TP2: $2.00 (+2%) | TP3: $3.00 (+3%) | SL: -$0.50 (-0.5%) • Live Instant Alert`;
     } else if (isTp) {
+      const tpProfit = trig.type === 'TP3' ? '+$3.00 (+30% ROE)' : (trig.type === 'TP2' ? '+$2.00 (+20% ROE)' : '+$1.00 (+10% ROE)');
       title = `🎯 ${trig.type} Profit Hit! ${trig.pairFormatted}`;
-      body = `Target reached at $${trig.price.toFixed(2)}! Profit booked. Click to view chart.`;
+      body = `${trig.type} target reached at $${trig.price.toFixed(2)} (${tpProfit})! Profit booked. Click to view chart.`;
     } else if (isSl) {
       title = `🛑 Stop Loss Hit: ${trig.pairFormatted}`;
-      body = `Protected exit at $${trig.price.toFixed(2)} (-5%). Trend Trader resetting for next entry.`;
+      body = `Protected exit at $${trig.price.toFixed(2)} (-$0.50 • -5% ROE). Trend Trader resetting for next entry.`;
     }
 
     const payload = JSON.stringify({

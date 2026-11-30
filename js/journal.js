@@ -1011,8 +1011,9 @@ window.MonthlyResultModule = {
   loadCachedSignalsForPair: function () {
     const cleanPair = (this.selectedPair || 'BTC/USDT').replace(/[\s\-_/]/g, '').toUpperCase();
     try {
-      const raw = localStorage.getItem(`alphachart_daily_signals_cache_${cleanPair}_v2`) ||
-        (cleanPair === 'BTCUSDT' ? localStorage.getItem('alphachart_daily_signals_cache_v2') : null);
+      localStorage.removeItem(`alphachart_daily_signals_cache_${cleanPair}_v2`);
+      localStorage.removeItem('alphachart_daily_signals_cache_v2');
+      const raw = localStorage.getItem(`alphachart_daily_signals_cache_${cleanPair}_v3`);
       this.dailySignalsCache = raw ? JSON.parse(raw) : {};
       this.dailySignalsCachePair = cleanPair;
     } catch (e) {
@@ -1054,7 +1055,7 @@ window.MonthlyResultModule = {
         }
         Object.assign(this.dailySignalsCache, data.records);
         try {
-          localStorage.setItem(`alphachart_daily_signals_cache_${cleanPair}_v2`, JSON.stringify(this.dailySignalsCache));
+          localStorage.setItem(`alphachart_daily_signals_cache_${cleanPair}_v3`, JSON.stringify(this.dailySignalsCache));
         } catch (e) { }
         this.updatePreviewPill();
         if (typeof this.render === 'function') {
@@ -1206,8 +1207,7 @@ window.MonthlyResultModule = {
         ? this.dailySignalsCache
         : (() => {
           try {
-            const raw = localStorage.getItem(`alphachart_daily_signals_cache_${cleanPair}_v2`) ||
-              (cleanPair === 'BTCUSDT' ? localStorage.getItem('alphachart_daily_signals_cache_v2') : null);
+            const raw = localStorage.getItem(`alphachart_daily_signals_cache_${cleanPair}_v3`);
             return raw ? JSON.parse(raw) : null;
           } catch (e) { return null; }
         })();
@@ -1220,8 +1220,19 @@ window.MonthlyResultModule = {
           if (!rec) continue;
           const [y, m, d] = dKey.split('-').map(Number);
           const evalList = Array.isArray(rec.evaluatedSignals) ? rec.evaluatedSignals : [];
+          let daySum = 0;
           const tradesList = evalList.map(s => {
-            const pVal = typeof s.pnl === 'number' ? s.pnl : parseFloat(s.pnl || 0);
+            let pVal = typeof s.pnl === 'number' ? s.pnl : parseFloat(s.pnl || 0);
+            if (s.tpTier === 'TP3 (+30%)' || (s.maxRoePct && s.maxRoePct >= 30.0)) {
+              pVal = 3.00;
+            } else if (s.tpTier === 'TP2 (+20%)' || (s.maxRoePct && s.maxRoePct >= 20.0)) {
+              pVal = 2.00;
+            } else if (s.tpTier === 'TP1 (+10%)' || (s.maxRoePct && s.maxRoePct >= 10.0)) {
+              pVal = 1.00;
+            } else if (s.tpTier === 'SL' || s.outcome === 'loss') {
+              pVal = -0.50;
+            }
+            daySum += pVal;
             return {
               time: s.timeFormatted || (s.time ? new Date(s.time * 1000).toTimeString().slice(0, 5) : '--:--'),
               pair: rec.pair || curPair,
@@ -1235,7 +1246,7 @@ window.MonthlyResultModule = {
             year: y,
             month: m - 1,
             dayNum: d,
-            pnl: Math.round((rec.netPnl || 0) * 100) / 100,
+            pnl: Math.round(daySum * 100) / 100,
             count: tradesList.length,
             trades: tradesList
           };
@@ -1260,7 +1271,16 @@ window.MonthlyResultModule = {
               // Only update today or days without historical daily record
               if (dKey === todayKey || !dateMap[dKey] || dateMap[dKey].count === 0) {
                 if (!liveByDate[dKey]) liveByDate[dKey] = [];
-                const pVal = typeof s.pnl === 'number' ? s.pnl : parseFloat(s.pnl || 0);
+                let pVal = typeof s.pnl === 'number' ? s.pnl : parseFloat(s.pnl || 0);
+                if (s.tpTier === 'TP3 (+30%)' || (s.maxRoePct && s.maxRoePct >= 30.0)) {
+                  pVal = 3.00;
+                } else if (s.tpTier === 'TP2 (+20%)' || (s.maxRoePct && s.maxRoePct >= 20.0)) {
+                  pVal = 2.00;
+                } else if (s.tpTier === 'TP1 (+10%)' || (s.maxRoePct && s.maxRoePct >= 10.0)) {
+                  pVal = 1.00;
+                } else if (s.tpTier === 'SL' || s.outcome === 'loss') {
+                  pVal = -0.50;
+                }
                 const pnlStr = pVal >= 0 ? `+$${pVal.toFixed(2)}` : `-$${Math.abs(pVal).toFixed(2)}`;
                 liveByDate[dKey].push({
                   time: s.timeFormatted || (s.time ? new Date(s.time * 1000).toTimeString().slice(0, 5) : '--:--'),

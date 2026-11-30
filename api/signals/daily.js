@@ -178,6 +178,10 @@ function evaluateDaySignals(candles, dayStartSec, dayEndSec) {
         hitTp1 = true;
         hitTp2 = true;
         hitTp3 = true;
+        tradeClosed = true;
+        exitPrice = isBuy ? (entryPrice * 1.030) : (entryPrice * 0.970);
+        reason = `Hit TP3 (+30.0%) • Exit $${exitPrice.toFixed(2)}`;
+        break;
       } else if (curHighRoe >= 20.0 && !hitTp2) {
         hitTp1 = true;
         hitTp2 = true;
@@ -207,35 +211,46 @@ function evaluateDaySignals(candles, dayStartSec, dayEndSec) {
       exitPrice = candles[candles.length - 1].close;
     }
 
-    const positionValue = 1000; // $100 Margin * 10x Leverage = $1,000 Position Value
+    const positionValue = 100; // $10 Margin * 10x Leverage = $100 Position Value
     const priceChangeRatio = isBuy
       ? ((exitPrice - entryPrice) / entryPrice)
       : ((entryPrice - exitPrice) / entryPrice);
     const finalReturnRoe = priceChangeRatio * 1000;
 
-    if (maxRoePct >= 30.0 || finalReturnRoe >= 30.0) {
+    if (hitTp3 || maxRoePct >= 30.0) {
       isWin = true;
+      isLoss = false;
       tpTier = 'TP3 (+30%)';
-      const effPct = Math.max(maxRoePct, finalReturnRoe);
-      pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
-    } else if (maxRoePct >= 20.0 || finalReturnRoe >= 20.0) {
+      pnl = 3.00;
+      reason = `Hit TP3 (+30.0%) • Exit $${exitPrice.toFixed(2)}`;
+    } else if (hitTp2 || maxRoePct >= 20.0) {
       isWin = true;
+      isLoss = false;
       tpTier = 'TP2 (+20%)';
-      const effPct = Math.max(maxRoePct, finalReturnRoe);
-      pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
-    } else if (hitTp1 || maxRoePct >= 10.0 || finalReturnRoe >= 10.0) {
+      pnl = 2.00;
+      reason = `Hit TP2 (+20.0%) • Exit $${exitPrice.toFixed(2)}`;
+    } else if (hitTp1 || maxRoePct >= 10.0) {
       isWin = true;
+      isLoss = false;
       tpTier = 'TP1 (+10%)';
-      const effPct = Math.max(maxRoePct, finalReturnRoe);
-      pnl = Math.round((positionValue * (effPct / 1000)) * 100) / 100;
+      pnl = 1.00;
+      reason = `Hit TP1 (+10.0%) • Exit $${exitPrice.toFixed(2)}`;
     } else if (finalReturnRoe > 0) {
       isWin = true;
+      isLoss = false;
       tpTier = `+${finalReturnRoe.toFixed(1)}%`;
       pnl = Math.round((positionValue * (finalReturnRoe / 1000)) * 100) / 100;
+      reason = !tradeClosed
+        ? `Active In Profit (+${finalReturnRoe.toFixed(1)}%) • Current $${exitPrice.toFixed(2)}`
+        : `Closed in Profit (+${finalReturnRoe.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
     } else {
+      isWin = false;
       isLoss = true;
       tpTier = 'SL';
-      pnl = Math.max(-5.00, Math.round((positionValue * (finalReturnRoe / 1000)) * 100) / 100);
+      pnl = hitSL ? -0.50 : Math.max(-0.50, Math.round((positionValue * (finalReturnRoe / 1000)) * 100) / 100);
+      reason = hitSL
+        ? `Hit -5.00% SL ($${exitPrice.toFixed(2)})`
+        : `Loss (${finalReturnRoe.toFixed(1)}%) • Exit $${exitPrice.toFixed(2)}`;
     }
 
     const dObj = new Date(c.time * 1000);
@@ -348,11 +363,19 @@ function sanitizeRecordPnL(record) {
   if (!record || !Array.isArray(record.evaluatedSignals)) return record;
   let recomputedPnl = 0;
   record.evaluatedSignals.forEach(s => {
-    if (s.entryPrice && s.exitPrice && s.entryPrice > 0) {
+    if (s.tpTier === 'TP3 (+30%)' || (s.maxRoePct && s.maxRoePct >= 30.0)) {
+      s.pnl = 3.00;
+    } else if (s.tpTier === 'TP2 (+20%)' || (s.maxRoePct && s.maxRoePct >= 20.0)) {
+      s.pnl = 2.00;
+    } else if (s.tpTier === 'TP1 (+10%)' || (s.maxRoePct && s.maxRoePct >= 10.0)) {
+      s.pnl = 1.00;
+    } else if (s.tpTier === 'SL' || s.outcome === 'loss' || s.hitSL) {
+      s.pnl = -0.50;
+    } else if (s.entryPrice && s.exitPrice && s.entryPrice > 0) {
       const isBuy = (s.type === 'BUY' || s.type === 'LONG');
       const ratio = isBuy ? (s.exitPrice - s.entryPrice) / s.entryPrice : (s.entryPrice - s.exitPrice) / s.entryPrice;
-      const realPnl = Math.round(1000 * ratio * 100) / 100;
-      s.pnl = realPnl;
+      const realPnl = Math.round(100 * ratio * 100) / 100;
+      s.pnl = realPnl >= 0 ? realPnl : Math.max(-0.50, realPnl);
     }
     recomputedPnl += (typeof s.pnl === 'number' ? s.pnl : parseFloat(s.pnl || 0));
   });
