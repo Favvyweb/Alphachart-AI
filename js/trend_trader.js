@@ -2990,10 +2990,6 @@ window.TrendTraderAlerts = {
       return false;
     }
   },
-      console.warn('[AlphaChart AI] Cloud push subscription note:', err);
-      return false;
-    }
-  },
 
   initAudioUnlock: function () {
     const unlock = () => {
@@ -3177,8 +3173,6 @@ window.TrendTraderAlerts = {
     let toastMsg = '';
 
     if (signal.type === 'BUY') {
-      const tp1Text = signal.tp1 ? `$${signal.tp1.toFixed(2)} (+2%)` : `$${(entryPrice * 1.002).toFixed(2)} (+2%)`;
-      const tp2Text = signal.tp2 ? `$${signal.tp2.toFixed(2)} (+10%)` : `$${(entryPrice * 1.010).toFixed(2)} (+10%)`;
       const tp1Text = signal.tp1 ? `$${signal.tp1.toFixed(2)} ($1.00)` : `$${(entryPrice * 1.010).toFixed(2)} ($1.00)`;
       const tp2Text = signal.tp2 ? `$${signal.tp2.toFixed(2)} ($2.00)` : `$${(entryPrice * 1.020).toFixed(2)} ($2.00)`;
       const tp3Text = signal.tp3 ? `$${signal.tp3.toFixed(2)} ($3.00)` : `$${(entryPrice * 1.030).toFixed(2)} ($3.00)`;
