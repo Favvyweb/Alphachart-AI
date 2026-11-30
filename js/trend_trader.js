@@ -1143,15 +1143,30 @@ window.TrendTraderEngine = {
             // Protect entry signal arrows: entry arrow always has absolute priority on its bar
             if (existing.isEntry) continue;
 
-            // Prioritize higher milestone if two events land on the same candle:
-            // TP3 > TP2 > TP1 > SL
-            const priority = { 'TP3': 4, 'TP2': 3, 'TP1': 2, 'SL': 1 };
-            const existingPri = priority[existing.level] || 0;
-            const newPri = priority[ev.level] || 0;
-            if (newPri > existingPri) {
-              markerMap.set(ev.time, newMarker);
+            if (existing.isTp && isTp) {
+              // Combine milestones on the same candle into clean span:
+              // e.g. TP1 + TP2 -> 'TP1-2', TP1 + TP2 + TP3 -> 'TP1-3', TP2 + TP3 -> 'TP2-3'
+              const levels = existing.levels || [existing.level];
+              if (!levels.includes(ev.level)) levels.push(ev.level);
+              levels.sort();
+              const minTp = levels[0];
+              const maxTp = levels[levels.length - 1];
+              existing.text = (minTp === maxTp) ? minTp : `${minTp}-${maxTp.replace('TP', '')}`;
+              existing.levels = levels;
+              existing.level = maxTp; // Use highest tier color and priority
+            } else {
+              const priority = { 'TP3': 4, 'TP2': 3, 'TP1': 2, 'SL': 1 };
+              const existingPri = priority[existing.level] || 0;
+              const newPri = priority[ev.level] || 0;
+              if (newPri > existingPri) {
+                newMarker.isTp = isTp;
+                newMarker.levels = [ev.level];
+                markerMap.set(ev.time, newMarker);
+              }
             }
           } else {
+            newMarker.isTp = isTp;
+            newMarker.levels = [ev.level];
             markerMap.set(ev.time, newMarker);
           }
         }
@@ -1159,7 +1174,7 @@ window.TrendTraderEngine = {
     }
 
     const markers = Array.from(markerMap.values()).map(m => {
-      const { isEntry, level, ...cleanMarker } = m;
+      const { isEntry, level, isTp, levels, ...cleanMarker } = m;
       return cleanMarker;
     });
 
@@ -1180,75 +1195,12 @@ window.TrendTraderEngine = {
       }
     }
 
-    // Render active trade TP1, TP2, TP3 & SL horizontal price zone lines
-    this.renderTradeTargetPriceLines(analysis, prePerf ? prePerf.evaluatedSignals : null);
-  },
-
-  /**
-   * Render real-time trade target zones on the chart:
-   * TP1 ($10 • +1.0%), TP2 ($20 • +2.0%), TP3 ($30 • +3.0%), SL (-$5 • -0.5%)
-   * Visualizes the exact zones as the chart advances over time.
-   */
-  renderTradeTargetPriceLines: function (analysis, evaluatedSignals) {
-    if (!this.candleSeries) return;
-
-    // Clear existing trade target lines
-    if (this.tradeTargetPriceLines && this.tradeTargetPriceLines.length > 0) {
+    // Clean up any trade target price lines to guarantee 100% clean chart and price axis
+    if (this.tradeTargetPriceLines && this.tradeTargetPriceLines.length > 0 && this.candleSeries) {
       for (const line of this.tradeTargetPriceLines) {
         try { this.candleSeries.removePriceLine(line); } catch (e) { }
       }
-    }
-    this.tradeTargetPriceLines = [];
-
-    if (!evaluatedSignals || evaluatedSignals.length === 0) return;
-    const latestTrade = evaluatedSignals[evaluatedSignals.length - 1];
-    if (!latestTrade) return;
-
-    const entryPrice = latestTrade.entryPrice;
-    const isBuy = (latestTrade.type === 'BUY');
-    const tp1Price = isBuy ? (entryPrice * 1.010) : (entryPrice * 0.990);
-    const tp2Price = isBuy ? (entryPrice * 1.020) : (entryPrice * 0.980);
-    const tp3Price = isBuy ? (entryPrice * 1.030) : (entryPrice * 0.970);
-    const slPrice = isBuy ? (entryPrice * 0.995) : (entryPrice * 1.005);
-
-    const lineStyleDashed = (window.LightweightCharts && window.LightweightCharts.LineStyle) ? window.LightweightCharts.LineStyle.Dashed : 2;
-    const lineStyleDotted = (window.LightweightCharts && window.LightweightCharts.LineStyle) ? window.LightweightCharts.LineStyle.Dotted : 1;
-
-    try {
-      this.tradeTargetPriceLines.push(this.candleSeries.createPriceLine({
-        price: tp3Price,
-        color: '#c084fc',
-        lineWidth: 1,
-        lineStyle: lineStyleDashed,
-        axisLabelVisible: true,
-        title: 'TP3 (+$30 • +3%)'
-      }));
-      this.tradeTargetPriceLines.push(this.candleSeries.createPriceLine({
-        price: tp2Price,
-        color: '#a855f7',
-        lineWidth: 1,
-        lineStyle: lineStyleDashed,
-        axisLabelVisible: true,
-        title: 'TP2 (+$20 • +2%)'
-      }));
-      this.tradeTargetPriceLines.push(this.candleSeries.createPriceLine({
-        price: tp1Price,
-        color: '#9333ea',
-        lineWidth: 1,
-        lineStyle: lineStyleDashed,
-        axisLabelVisible: true,
-        title: 'TP1 (+$10 • +1%)'
-      }));
-      this.tradeTargetPriceLines.push(this.candleSeries.createPriceLine({
-        price: slPrice,
-        color: '#ef4444',
-        lineWidth: 1,
-        lineStyle: lineStyleDashed,
-        axisLabelVisible: true,
-        title: 'SL (-$5 • -0.5%)'
-      }));
-    } catch (e) {
-      console.warn('Error rendering trade target price lines:', e);
+      this.tradeTargetPriceLines = [];
     }
   },
 
@@ -1998,20 +1950,19 @@ window.TrendTraderEngine = {
         }
 
         // Progressive TP milestone triggers (10x Leverage: TP1 +10% ROE [$10], TP2 +20% ROE [$20], TP3 +30% ROE [$30]):
-        // Each milestone is claimed on the exact candle that first penetrates that target price zone.
-        // Highest milestone reached on this bar claims the event, preventing consecutive cascade clutter.
-        if (curHighRoe >= 30.0 && !hitTp3) {
-          hitTp1 = true;
-          hitTp2 = true;
-          hitTp3 = true;
-          tpEvents.push({ time: nextC.time, level: 'TP3', text: 'TP3 (+30%) • +$30.00', isBuy });
-        } else if (curHighRoe >= 20.0 && !hitTp2) {
-          hitTp1 = true;
-          hitTp2 = true;
-          tpEvents.push({ time: nextC.time, level: 'TP2', text: 'TP2 (+20%) • +$20.00', isBuy });
-        } else if (curHighRoe >= 10.0 && !hitTp1) {
+        // Each milestone is claimed as price crosses its respective target zone.
+        // Sequential preservation guarantees earlier milestones (TP1, TP2) are never skipped when TP3 is achieved.
+        if (!hitTp1 && curHighRoe >= 10.0) {
           hitTp1 = true;
           tpEvents.push({ time: nextC.time, level: 'TP1', text: 'TP1 (+10%) • +$10.00', isBuy });
+        }
+        if (!hitTp2 && curHighRoe >= 20.0) {
+          hitTp2 = true;
+          tpEvents.push({ time: nextC.time, level: 'TP2', text: 'TP2 (+20%) • +$20.00', isBuy });
+        }
+        if (!hitTp3 && curHighRoe >= 30.0) {
+          hitTp3 = true;
+          tpEvents.push({ time: nextC.time, level: 'TP3', text: 'TP3 (+30%) • +$30.00', isBuy });
         }
 
         // Stop Loss Check:
