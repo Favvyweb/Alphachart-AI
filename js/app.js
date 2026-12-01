@@ -73,11 +73,14 @@ window.App = {
     });
   },
 
-  navigateTo: function (path) {
+  navigateTo: function (path, fromSync = false) {
     if (!path) return;
     this.activeTab = path;
     try {
       localStorage.setItem('alphachart_active_tab', path);
+      if (!fromSync && window.UserSyncModule) {
+        window.UserSyncModule.pushSection('active_tab');
+      }
     } catch (e) { }
 
     // Dynamic header title update

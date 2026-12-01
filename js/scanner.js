@@ -46,7 +46,7 @@ window.ScannerModule = {
     this.bindEvents();
   },
 
-  saveState: function () {
+  saveState: function (fromSync = false) {
     try {
       if (this.fullChartPair) {
         localStorage.setItem('alphachart_active_coin', this.fullChartPair);
@@ -59,6 +59,9 @@ window.ScannerModule = {
       }
       if (this.fullChartMode) {
         localStorage.setItem('alphachart_active_mode', this.fullChartMode);
+      }
+      if (!fromSync && window.UserSyncModule) {
+        window.UserSyncModule.pushSection('chart_config');
       }
     } catch (e) { }
   },

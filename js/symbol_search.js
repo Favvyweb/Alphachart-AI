@@ -43,11 +43,14 @@ window.FavoritesManager = {
     return [...this.DEFAULT_FAVORITES];
   },
 
-  saveFavorites: function (favs) {
+  saveFavorites: function (favs, fromSync = false) {
     try {
       if (!favs.includes('BTC')) favs.unshift('BTC');
       const capped = favs.slice(0, this.MAX_FAVORITES);
       localStorage.setItem(this.STORAGE_KEY, JSON.stringify(capped));
+      if (!fromSync && window.UserSyncModule) {
+        window.UserSyncModule.pushSection('favorites');
+      }
     } catch (e) {
       console.warn('Failed to save favorites', e);
     }
@@ -59,7 +62,7 @@ window.FavoritesManager = {
     return this.getFavorites().includes(clean);
   },
 
-  notifyFavoritesChanged: function () {
+  notifyFavoritesChanged: function (fromSync = false) {
     this.renderTopFavoritesBar();
     if (window.SymbolSearchModule && window.SymbolSearchModule.isOpen) {
       window.SymbolSearchModule.renderResults();

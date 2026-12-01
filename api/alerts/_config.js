@@ -66,6 +66,7 @@ async function getDbClient() {
         endpoint TEXT UNIQUE NOT NULL,
         p256dh TEXT NOT NULL,
         auth TEXT NOT NULL,
+        email TEXT DEFAULT NULL,
         pair TEXT DEFAULT 'BTC / USDT',
         pairs TEXT DEFAULT 'BTC / USDT',
         timeframe TEXT DEFAULT '5m',
@@ -73,6 +74,7 @@ async function getDbClient() {
         last_notified_at TIMESTAMP WITH TIME ZONE DEFAULT NULL
       );
       ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS pairs TEXT;
+      ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS email TEXT;
     `);
 
     // Ensure alert_sent_events table exists to guarantee strict 1-shot alerts
@@ -104,28 +106,30 @@ async function getDbClient() {
   }
 }
 
-async function saveSubscription(sub, pairs = 'BTC / USDT', timeframe = '5m') {
+async function saveSubscription(sub, pairs = 'BTC / USDT', timeframe = '5m', email = null) {
   if (!sub || !sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) {
     throw new Error('Invalid PushSubscription payload.');
   }
 
   const rawPairs = Array.isArray(pairs) ? pairs.join(',') : String(pairs || 'BTC / USDT');
   const firstPair = Array.isArray(pairs) ? (pairs[0] || 'BTC / USDT') : (rawPairs.split(',')[0] || 'BTC / USDT');
+  const cleanEmail = email && String(email).includes('@') ? String(email).trim().toLowerCase() : null;
 
   const client = await getDbClient();
   if (client) {
     try {
       await client.query(`
-        INSERT INTO push_subscriptions (endpoint, p256dh, auth, pair, pairs, timeframe, last_notified_at)
-        VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+        INSERT INTO push_subscriptions (endpoint, p256dh, auth, email, pair, pairs, timeframe, last_notified_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
         ON CONFLICT (endpoint) DO UPDATE SET
           p256dh = EXCLUDED.p256dh,
           auth = EXCLUDED.auth,
+          email = COALESCE(EXCLUDED.email, push_subscriptions.email),
           pair = EXCLUDED.pair,
           pairs = EXCLUDED.pairs,
           timeframe = EXCLUDED.timeframe,
           last_notified_at = CURRENT_TIMESTAMP;
-      `, [sub.endpoint, sub.keys.p256dh, sub.keys.auth, firstPair, rawPairs, timeframe]);
+      `, [sub.endpoint, sub.keys.p256dh, sub.keys.auth, cleanEmail, firstPair, rawPairs, timeframe]);
     } finally {
       await client.end().catch(() => { });
     }
@@ -134,11 +138,42 @@ async function saveSubscription(sub, pairs = 'BTC / USDT', timeframe = '5m') {
     global._pushSubscriptionsMemory.set(sub.endpoint, {
       endpoint: sub.endpoint,
       keys: sub.keys,
+      email: cleanEmail,
       pair: firstPair,
       pairs: rawPairs,
       timeframe,
       updatedAt: Date.now()
     });
+  }
+  return true;
+}
+
+async function updateSubscriptionPairsByEmail(email, pairs) {
+  const cleanEmail = email && String(email).includes('@') ? String(email).trim().toLowerCase() : null;
+  if (!cleanEmail || !Array.isArray(pairs) || pairs.length === 0) return false;
+
+  const rawPairs = pairs.join(',');
+  const firstPair = pairs[0] || 'BTC / USDT';
+
+  const client = await getDbClient();
+  if (client) {
+    try {
+      await client.query(`
+        UPDATE push_subscriptions
+        SET pair = $1, pairs = $2
+        WHERE email = $3
+      `, [firstPair, rawPairs, cleanEmail]);
+    } finally {
+      await client.end().catch(() => { });
+    }
+  } else {
+    for (const [ep, sub] of global._pushSubscriptionsMemory.entries()) {
+      if (sub.email === cleanEmail) {
+        sub.pair = firstPair;
+        sub.pairs = rawPairs;
+        global._pushSubscriptionsMemory.set(ep, sub);
+      }
+    }
   }
   return true;
 }
@@ -309,6 +344,7 @@ module.exports = {
   getDatabaseUrl,
   getDbClient,
   saveSubscription,
+  updateSubscriptionPairsByEmail,
   getSubscriptions,
   removeSubscription,
   saveDailySignalRecord,

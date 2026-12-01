@@ -66,6 +66,9 @@ window.JournalModule = {
       const set = this.getDeletedIds();
       set.add(Number(tradeId));
       localStorage.setItem(this.DELETED_KEY, JSON.stringify(Array.from(set)));
+      if (window.UserSyncModule) {
+        window.UserSyncModule.pushDeletedTradeIds();
+      }
     } catch (e) { }
   },
 
@@ -1026,6 +1029,9 @@ window.MonthlyResultModule = {
     this.selectedPair = pair;
     try {
       localStorage.setItem('alphachart_monthly_result_pair_v1', pair);
+      if (window.UserSyncModule) {
+        window.UserSyncModule.pushSection('monthly_result');
+      }
     } catch (e) { }
 
     this.updateCoinPillUI();
@@ -1091,6 +1097,9 @@ window.MonthlyResultModule = {
     const num = parseFloat(val);
     if (!isNaN(num) && num > 0) {
       localStorage.setItem(key, num.toString());
+      if (window.UserSyncModule) {
+        window.UserSyncModule.pushSection('journal_targets');
+      }
       this.render();
       if (window.App && typeof window.App.showToast === 'function') {
         window.App.showToast(`🎯 ${label} target updated to $${num.toLocaleString()}!`);
@@ -1493,17 +1502,20 @@ window.MonthlyResultModule = {
         b.className = 'monthly-period-pill flex-1 py-1.5 rounded-lg text-xs font-semibold text-white/50 hover:text-white transition-all text-center';
       }
     });
+    if (window.UserSyncModule) window.UserSyncModule.pushSection('monthly_result');
     this.render();
   },
 
   navigate: function (delta) {
     if (this.selectedPeriod === 'week') {
       this.selectedWeekOffset += delta;
+      if (window.UserSyncModule) window.UserSyncModule.pushSection('monthly_result');
       this.render();
     } else if (this.selectedPeriod === 'month') {
       this.changeMonth(delta);
     } else if (this.selectedPeriod === 'year') {
       this.selectedYear += delta;
+      if (window.UserSyncModule) window.UserSyncModule.pushSection('monthly_result');
       this.render();
     }
   },
@@ -1520,6 +1532,7 @@ window.MonthlyResultModule = {
     }
     this.selectedMonth = m;
     this.selectedYear = y;
+    if (window.UserSyncModule) window.UserSyncModule.pushSection('monthly_result');
     this.fetchDailySignals();
     this.render();
   },

@@ -30,7 +30,7 @@ module.exports = async function handler(req, res) {
       try { body = JSON.parse(body); } catch (e) { }
     }
 
-    const { subscription, pair, pairs, timeframe } = body || {};
+    const { subscription, pair, pairs, timeframe, email } = body || {};
 
     if (!subscription || !subscription.endpoint) {
       return res.status(400).json({ error: 'Valid PushSubscription required.' });
@@ -38,7 +38,7 @@ module.exports = async function handler(req, res) {
 
     const isDbConnected = Boolean(getDatabaseUrl());
     const favoriteList = Array.isArray(pairs) ? pairs : (pairs ? String(pairs).split(',') : (pair ? [pair] : ['BTC']));
-    await saveSubscription(subscription, favoriteList, timeframe || '5m');
+    await saveSubscription(subscription, favoriteList, timeframe || '5m', email || null);
 
     return res.status(200).json({
       success: true,

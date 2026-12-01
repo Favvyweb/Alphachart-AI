@@ -1224,6 +1224,7 @@ window.TrendTraderEngine = {
     if (this._hasSeededHistory) return;
     if (!analysis || !analysis.candles || !window.TrendTraderAlerts) return;
     this._hasSeededHistory = true;
+    window.TrendTraderAlerts._suppressNotifiedSync = true;
 
     const cleanSymbol = (this.currentPair || analysis.pair || 'BTCUSDT').replace(/[\s\-_/]/g, '').toUpperCase();
     this._initialLoadTime = this._initialLoadTime || Math.floor(Date.now() / 1000);
@@ -1264,6 +1265,7 @@ window.TrendTraderEngine = {
         }
       }
     }
+    window.TrendTraderAlerts._suppressNotifiedSync = false;
   },
 
   /**
@@ -2576,6 +2578,7 @@ window.TrendTraderEngine = {
         this.tableCollapsed = true;
         localStorage.setItem('alphachart_ttr_table_collapsed', 'true');
         this.updateTableCollapseUI();
+        if (window.UserSyncModule) window.UserSyncModule.pushSection('chart_config');
       });
     }
 
@@ -2585,6 +2588,7 @@ window.TrendTraderEngine = {
         this.tableCollapsed = false;
         localStorage.setItem('alphachart_ttr_table_collapsed', 'false');
         this.updateTableCollapseUI();
+        if (window.UserSyncModule) window.UserSyncModule.pushSection('chart_config');
       });
     }
   },
@@ -2619,6 +2623,7 @@ window.TrendTraderEngine = {
     this.showSMCLevels = !this.showSMCLevels;
     try {
       localStorage.setItem('alphachart_show_smc_levels', this.showSMCLevels ? 'true' : 'false');
+      if (window.UserSyncModule) window.UserSyncModule.pushSection('chart_config');
     } catch (e) { }
     this.updateSMCSeriesVisibility();
     this.updateSMCToggleUI();
@@ -2856,6 +2861,9 @@ window.TrendTraderAlerts = {
           list = list.slice(list.length - 300);
         }
         localStorage.setItem(this.NOTIFIED_EVENTS_KEY, JSON.stringify(list));
+        if (!this._suppressNotifiedSync && window.UserSyncModule) {
+          window.UserSyncModule.pushAlertsActivity();
+        }
       }
     } catch (e) { }
   },
@@ -2898,13 +2906,16 @@ window.TrendTraderAlerts = {
     return val !== 'false'; // Defaults to true (Active!)
   },
 
-  setAlertsEnabled: function (val) {
+  setAlertsEnabled: function (val, fromSync = false) {
     localStorage.setItem(this.STORAGE_KEY, val ? 'true' : 'false');
     if (val) {
       this.initAudioUnlock();
       this.startBackgroundMonitor();
     } else {
       this.stopBackgroundMonitor();
+    }
+    if (!fromSync && window.UserSyncModule) {
+      window.UserSyncModule.pushSection('alerts_config');
     }
   },
 
@@ -2971,6 +2982,7 @@ window.TrendTraderAlerts = {
       if (sub) {
         const favorites = favList || this.getMonitoredFavorites();
         const tf = (window.TrendTraderEngine && window.TrendTraderEngine.currentTimeframe) || '5m';
+        const authEmail = localStorage.getItem('alphachart_auth_email') || null;
 
         await fetch('/api/alerts/subscribe', {
           method: 'POST',
@@ -2978,7 +2990,8 @@ window.TrendTraderAlerts = {
           body: JSON.stringify({
             subscription: sub,
             pairs: favorites,
-            timeframe: tf
+            timeframe: tf,
+            email: authEmail
           })
         });
 
@@ -3261,6 +3274,9 @@ window.TrendTraderAlerts = {
         timestamp: Date.now()
       });
       localStorage.setItem(this.HISTORY_KEY, JSON.stringify(existing.slice(0, 50)));
+      if (window.UserSyncModule) {
+        window.UserSyncModule.pushAlertsActivity();
+      }
     } catch (e) { }
   },
 
