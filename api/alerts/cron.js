@@ -7,29 +7,76 @@ const { webpush, getSubscriptions, removeSubscription, hasSentEvent, markSentEve
 // Deduplication map to ensure each candle's signal is notified exactly ONCE
 global._sentSignalKeys = global._sentSignalKeys || new Set();
 
+function toFuturesSymbol(baseSymbol) {
+  if (baseSymbol === 'PEPE') return '1000PEPEUSDT';
+  if (baseSymbol === 'BONK') return '1000BONKUSDT';
+  if (baseSymbol === 'FLOKI') return '1000FLOKIUSDT';
+  if (baseSymbol === 'SHIB') return 'SHIB1000USDT';
+  if (baseSymbol === 'LUNC') return '1000LUNCUSDT';
+  if (baseSymbol === 'XEC') return '1000XECUSDT';
+  if (baseSymbol === 'RATS') return '1000RATSUSDT';
+  if (baseSymbol === 'SATS') return '10000SATSUSDT';
+  if (baseSymbol === 'CAT') return '1000000CATUSDT';
+  return `${baseSymbol}USDT`;
+}
+
+function formatPrice(price) {
+  const p = Number(price || 0);
+  if (p >= 1000) return p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (p >= 1) return p.toFixed(2);
+  if (p >= 0.01) return p.toFixed(4);
+  if (p >= 0.0001) return p.toFixed(6);
+  return p.toFixed(8);
+}
+
 async function fetchCandlesForSymbol(symbol, interval = '5m', limit = 100) {
   const baseSymbol = symbol.replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').toUpperCase();
+  const futSym = toFuturesSymbol(baseSymbol);
+  const bybitIntv = (interval === '60' || interval === '1h') ? '60' : ((interval === '15' || interval === '15m') ? '15' : '5');
 
-  // 1. Try Binance USDⓈ-M Futures (fapi)
-  try {
-    const fUrl = `https://fapi.binance.com/fapi/v1/klines?symbol=${baseSymbol}USDT&interval=${interval}&limit=${limit}`;
-    const res = await fetch(fUrl);
-    if (res.ok) {
-      const raw = await res.json();
-      if (Array.isArray(raw) && raw.length >= 10) {
-        return raw.map(k => ({
-          time: Math.floor(k[0] / 1000),
-          open: parseFloat(k[1]),
-          high: parseFloat(k[2]),
-          low: parseFloat(k[3]),
-          close: parseFloat(k[4]),
-          volume: parseFloat(k[5] || 0)
-        }));
+  // 1. Try Bybit Linear Futures (prioritized)
+  for (const host of ['https://api.bytick.com', 'https://api.bybit.com']) {
+    try {
+      const bUrl = `${host}/v5/market/kline?category=linear&symbol=${futSym}&interval=${bybitIntv}&limit=${limit}`;
+      const res = await fetch(bUrl);
+      if (res.ok) {
+        const raw = await res.json();
+        if (raw && raw.result && Array.isArray(raw.result.list) && raw.result.list.length >= 10) {
+          return raw.result.list.map(k => ({
+            time: Math.floor(parseInt(k[0], 10) / 1000),
+            open: parseFloat(k[1]),
+            high: parseFloat(k[2]),
+            low: parseFloat(k[3]),
+            close: parseFloat(k[4]),
+            volume: parseFloat(k[5] || 0)
+          })).reverse();
+        }
       }
-    }
-  } catch (e) { }
+    } catch (e) { }
+  }
 
-  // 2. Try Binance Spot
+  // 2. Try Binance USDⓈ-M Futures (fapi)
+  for (const bSym of Array.from(new Set([futSym, `${baseSymbol}USDT`]))) {
+    try {
+      const fUrl = `https://fapi.binance.com/fapi/v1/klines?symbol=${bSym}&interval=${interval}&limit=${limit}`;
+      const res = await fetch(fUrl);
+      if (res.ok) {
+        const raw = await res.json();
+        if (Array.isArray(raw) && raw.length >= 10) {
+          return raw.map(k => ({
+            time: Math.floor(k[0] / 1000),
+            open: parseFloat(k[1]),
+            high: parseFloat(k[2]),
+            low: parseFloat(k[3]),
+            close: parseFloat(k[4]),
+            volume: parseFloat(k[5] || 0)
+          }));
+        }
+      }
+    } catch (e) { }
+  }
+
+  // 3. Try Binance Spot
   try {
     const sUrl = `https://data-api.binance.vision/api/v3/klines?symbol=${baseSymbol}USDT&interval=${interval}&limit=${limit}`;
     const res = await fetch(sUrl);
@@ -48,24 +95,40 @@ async function fetchCandlesForSymbol(symbol, interval = '5m', limit = 100) {
     }
   } catch (e) { }
 
-  // 3. Try Bybit Linear Futures
-  try {
-    const bUrl = `https://api.bytick.com/v5/market/kline?category=linear&symbol=${baseSymbol}USDT&interval=5&limit=${limit}`;
-    const res = await fetch(bUrl);
-    if (res.ok) {
-      const raw = await res.json();
-      if (raw && raw.result && Array.isArray(raw.result.list) && raw.result.list.length >= 10) {
-        return raw.result.list.map(k => ({
-          time: Math.floor(parseInt(k[0], 10) / 1000),
-          open: parseFloat(k[1]),
-          high: parseFloat(k[2]),
-          low: parseFloat(k[3]),
-          close: parseFloat(k[4]),
-          volume: parseFloat(k[5] || 0)
-        })).reverse();
+  // 4. Try Gate.io Futures + Spot
+  for (const gUrl of [
+    `https://api.gateio.ws/api/v4/futures/usdt/candlesticks?contract=${baseSymbol}_USDT&interval=${interval}&limit=${limit}`,
+    `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${baseSymbol}_USDT&interval=${interval}&limit=${limit}`
+  ]) {
+    try {
+      const res = await fetch(gUrl);
+      if (res.ok) {
+        const raw = await res.json();
+        if (Array.isArray(raw) && raw.length >= 10) {
+          return raw.map(k => {
+            if (typeof k === 'object' && !Array.isArray(k)) {
+              return {
+                time: parseInt(k.t, 10),
+                open: parseFloat(k.o),
+                high: parseFloat(k.h),
+                low: parseFloat(k.l),
+                close: parseFloat(k.c),
+                volume: parseFloat(k.v || 0)
+              };
+            }
+            return {
+              time: parseInt(k[0], 10),
+              open: parseFloat(k[5]),
+              high: parseFloat(k[3]),
+              low: parseFloat(k[4]),
+              close: parseFloat(k[2]),
+              volume: parseFloat(k[6] || k[1] || 0)
+            };
+          });
+        }
       }
-    }
-  } catch (e) { }
+    } catch (e) { }
+  }
 
   return null;
 }
@@ -316,17 +379,17 @@ module.exports = async function handler(req, res) {
 
     if (isBuy) {
       title = `🟢 BUY Signal Confirmed! ${trig.pairFormatted}`;
-      body = `Entry: $${trig.price.toFixed(2)} • TP1: $1.00 (+1%) | TP2: $2.00 (+2%) | TP3: $3.00 (+3%) | SL: -$0.50 (-0.5%) • Live Instant Alert`;
+      body = `Entry: $${formatPrice(trig.price)} • TP1: $1.00 (+1%) | TP2: $2.00 (+2%) | TP3: $3.00 (+3%) | SL: -$0.50 (-0.5%) • Live Instant Alert`;
     } else if (isSell) {
       title = `🔴 SELL Signal Confirmed! ${trig.pairFormatted}`;
-      body = `Entry: $${trig.price.toFixed(2)} • TP1: $1.00 (+1%) | TP2: $2.00 (+2%) | TP3: $3.00 (+3%) | SL: -$0.50 (-0.5%) • Live Instant Alert`;
+      body = `Entry: $${formatPrice(trig.price)} • TP1: $1.00 (+1%) | TP2: $2.00 (+2%) | TP3: $3.00 (+3%) | SL: -$0.50 (-0.5%) • Live Instant Alert`;
     } else if (isTp) {
       const tpProfit = trig.type === 'TP3' ? '+$3.00 (+30% ROE)' : (trig.type === 'TP2' ? '+$2.00 (+20% ROE)' : '+$1.00 (+10% ROE)');
       title = `🎯 ${trig.type} Profit Hit! ${trig.pairFormatted}`;
-      body = `${trig.type} target reached at $${trig.price.toFixed(2)} (${tpProfit})! Profit booked. Click to view chart.`;
+      body = `${trig.type} target reached at $${formatPrice(trig.price)} (${tpProfit})! Profit booked. Click to view chart.`;
     } else if (isSl) {
       title = `🛑 Stop Loss Hit: ${trig.pairFormatted}`;
-      body = `Protected exit at $${trig.price.toFixed(2)} (-$0.50 • -5% ROE). Trend Trader resetting for next entry.`;
+      body = `Protected exit at $${formatPrice(trig.price)} (-$0.50 • -5% ROE). Trend Trader resetting for next entry.`;
     }
 
     const payload = JSON.stringify({

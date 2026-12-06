@@ -735,8 +735,9 @@ window.ScannerModule = {
    * Open full real-time interactive chart (navigates to dedicated Charts tab)
    */
   openFullChartModal: function (customPair) {
-    if (window.TrendTraderAlerts) {
-      window.TrendTraderAlerts.stopBackgroundMonitor();
+    // Keep multi-favorite real-time monitor continuously running across all charts and tabs
+    if (window.TrendTraderAlerts && window.TrendTraderAlerts.isAlertsEnabled() && !window.TrendTraderAlerts._bgMonitorActive) {
+      window.TrendTraderAlerts.startBackgroundMonitor('5m');
     }
 
     const coinInput = document.getElementById('res-coin-input');
@@ -777,8 +778,8 @@ window.ScannerModule = {
     if (window.TrendTraderEngine) {
       window.TrendTraderEngine.stopLiveStream();
     }
-    if (window.TrendTraderAlerts && window.TrendTraderAlerts.isAlertsEnabled()) {
-      window.TrendTraderAlerts.startBackgroundMonitor(this.fullChartPair || 'AAVE / USDT', '5m');
+    if (window.TrendTraderAlerts && window.TrendTraderAlerts.isAlertsEnabled() && !window.TrendTraderAlerts._bgMonitorActive) {
+      window.TrendTraderAlerts.startBackgroundMonitor('5m');
     }
   },
 

@@ -59,8 +59,11 @@ window.TrendTraderEngine = {
    * Intelligently queries the preferred exchange with automatic cross-exchange fallback
    * Supports every major coin, altcoin, and emerging token (like EVAA) with 100% genuine real-time data
    */
-  fetchCandles: async function (pairName, interval = '5m', preferredExchange = null) {
-    if (pairName) {
+  fetchCandles: async function (pairName, interval = '5m', preferredExchange = null, options = {}) {
+    const isBg = Boolean(options && options.background);
+    const bypassCache = Boolean(options && options.bypassCache);
+
+    if (pairName && !isBg) {
       this.currentPair = pairName;
       try {
         localStorage.setItem('alphachart_active_coin', pairName);
@@ -77,7 +80,7 @@ window.TrendTraderEngine = {
     let baseSymbol = raw.replace(/USDT$/i, '').replace(/USDC$/i, '').replace(/BUSD$/i, '').replace(/USD$/i, '');
     if (!baseSymbol) baseSymbol = 'BTC';
 
-    const exPref = (preferredExchange || this.currentExchange || (window.ScannerModule && window.ScannerModule.fullChartExchange) || 'BYBIT').toUpperCase();
+    const exPref = (preferredExchange || (!isBg && this.currentExchange) || (window.ScannerModule && window.ScannerModule.fullChartExchange) || 'BYBIT').toUpperCase();
 
     // Standardized interval codes
     let normIntv = '5m';
@@ -99,7 +102,7 @@ window.TrendTraderEngine = {
 
     const cacheKey = `${baseSymbol}_${normIntv}_${exPref}`;
     const cached = this.candlesCache[cacheKey];
-    if (cached && (Date.now() - cached.timestamp < 12000) && cached.candles && cached.candles.length >= 20) {
+    if (!bypassCache && cached && (Date.now() - cached.timestamp < 12000) && cached.candles && cached.candles.length >= 20) {
       return cached.candles;
     }
 
@@ -253,13 +256,15 @@ window.TrendTraderEngine = {
       try {
         const result = await provider();
         if (result && result.candles && result.candles.length >= 10) {
-          this.currentExchange = result.exchange;
-          if (window.ScannerModule) {
-            window.ScannerModule.fullChartExchange = result.exchange;
-            const exBadge = document.getElementById('full-chart-exchange-badge');
-            if (exBadge && window.ScannerModule.getExchangeBadgeClass) {
-              exBadge.innerText = result.exchange;
-              exBadge.className = window.ScannerModule.getExchangeBadgeClass(result.exchange);
+          if (!isBg) {
+            this.currentExchange = result.exchange;
+            if (window.ScannerModule) {
+              window.ScannerModule.fullChartExchange = result.exchange;
+              const exBadge = document.getElementById('full-chart-exchange-badge');
+              if (exBadge && window.ScannerModule.getExchangeBadgeClass) {
+                exBadge.innerText = result.exchange;
+                exBadge.className = window.ScannerModule.getExchangeBadgeClass(result.exchange);
+              }
             }
           }
           this.candlesCache[cacheKey] = { timestamp: Date.now(), candles: result.candles };
@@ -570,17 +575,18 @@ window.TrendTraderEngine = {
    * - BUY: Line flips Bullish below candles, confirmed with green close & rising MACD momentum
    * - SELL: Line flips Bearish above candles, confirmed with red close & falling MACD momentum
    */
-  analyzeCandles: function (candles) {
+  analyzeCandles: function (candles, options = {}) {
     const psar = this.calculatePSAR(candles, 0.02, 0.02, 0.2);
     const fractals = this.calculateFractals(candles, 2);
     const macd = this.calculateMACD(candles, 12, 26, 9);
 
     // Adaptive parameters for 5m scalping vs higher timeframes
+    const tf = options.timeframe || this.currentTimeframe;
     let ttPeriod = 14;
     let ttMult = 1.6;
-    if (this.currentTimeframe === '15m' || this.currentTimeframe === '15') {
+    if (tf === '15m' || tf === '15') {
       ttMult = 1.8;
-    } else if (this.currentTimeframe === '1h' || this.currentTimeframe === '60') {
+    } else if (tf === '1h' || tf === '60') {
       ttMult = 2.0;
     }
     const trendTrader = this.calculateTrendTraderRemastered(candles, ttPeriod, ttMult);
@@ -605,7 +611,8 @@ window.TrendTraderEngine = {
       volMA.push(vCount > 0 ? (vSum / vCount) : 0);
     }
 
-    const cleanSymbol = (this.currentPair || 'BTCUSDT').toUpperCase().replace(/[\s\-_/]/g, '');
+    const rawSym = (options.symbol || this.currentPair || 'BTCUSDT').toUpperCase().replace(/[\s\-_/]/g, '');
+    const cleanSymbol = rawSym.endsWith('USDT') ? rawSym : `${rawSym.replace(/USD$/, '')}USDT`;
 
     // Calculate start of day (12:00:00 AM UTC) to anchor the session
     const nowDayObj = new Date();
@@ -1489,7 +1496,8 @@ window.TrendTraderEngine = {
         const highRoe = isBuy ? ((candle.high - entry) / entry) * 1000 : ((entry - candle.low) / entry) * 1000;
         const lowRoe = isBuy ? ((candle.low - entry) / entry) * 1000 : ((entry - candle.high) / entry) * 1000;
 
-        const cleanSymbol = symbol.replace(/[\s\-_/]/g, '').toUpperCase();
+        const rawSym = symbol.replace(/[\s\-_/]/g, '').toUpperCase().replace(/USD$/, '');
+        const cleanSymbol = rawSym.endsWith('USDT') ? rawSym : `${rawSym}USDT`;
         const tradeTime = activeTrade.time;
         const tp1Key = `${cleanSymbol}_${tradeTime}_TP1`;
         const tp2Key = `${cleanSymbol}_${tradeTime}_TP2`;
@@ -1663,10 +1671,11 @@ window.TrendTraderEngine = {
     // ========================================================
     // 1. INSTANT BUY / SELL NOTIFICATION (On Candle Close):
     // ========================================================
+    const rawCloseSym = symbol.replace(/[\s\-_/]/g, '').toUpperCase().replace(/USD$/, '');
+    const normCloseSym = rawCloseSym.endsWith('USDT') ? rawCloseSym : `${rawCloseSym}USDT`;
     const signalTag = analysis.tags[lastIdx];
     if (signalTag === 'BUY' || signalTag === 'SELL') {
-      const cleanSymbol = symbol.replace(/[\s\-_/]/g, '').toUpperCase();
-      const signalKey = `${cleanSymbol}_${candle.time}_${signalTag}`;
+      const signalKey = `${normCloseSym}_${candle.time}_${signalTag}`;
 
       if (!window.TrendTraderAlerts || !window.TrendTraderAlerts.hasNotified(signalKey)) {
         const displayPair = this.currentPair || `${symbol.toUpperCase().replace('USDT', ' / USDT')}`;
@@ -1705,8 +1714,7 @@ window.TrendTraderEngine = {
         if (s.tpEvents && s.tpEvents.length > 0) {
           for (const ev of s.tpEvents) {
             if (ev.time === candle.time) {
-              const cleanSymbol = symbol.replace(/[\s\-_/]/g, '').toUpperCase();
-              const eventKey = `${cleanSymbol}_${s.time}_${ev.level}`;
+              const eventKey = `${normCloseSym}_${s.time}_${ev.level}`;
 
               if (!window.TrendTraderAlerts || !window.TrendTraderAlerts.hasNotified(eventKey)) {
                 const displayPair = this.currentPair || `${symbol.toUpperCase().replace('USDT', ' / USDT')}`;
@@ -1809,6 +1817,7 @@ window.TrendTraderEngine = {
     banner.style.boxShadow = `0 10px 40px -10px ${bgGlow}, 0 0 25px ${bgGlow}`;
 
     let bottomRowHtml = '';
+    const fmt = (val) => `$${this.formatPrice(val)}`;
     if (isTp1 || isTp2 || isTp3 || isSl) {
       const pnlText = isSl
         ? `-$${Math.abs(signal.pnl || 0.50).toFixed(2)} (-5%)`
@@ -1820,7 +1829,7 @@ window.TrendTraderEngine = {
             ${isSl ? 'Loss' : 'Profit'}: ${pnlText}
           </span>
           <span class="px-2 py-0.5 rounded bg-white/10 text-white/80 border border-white/10">
-            Price: $${(signal.price || signal.exitPrice || 0).toFixed(2)}
+            Price: ${fmt(signal.price || signal.exitPrice || 0)}
           </span>
         </div>
       `;
@@ -1828,16 +1837,16 @@ window.TrendTraderEngine = {
       bottomRowHtml = `
         <div class="flex items-center gap-2 mt-2 text-[10px] font-mono">
           <span class="px-1.5 py-0.5 rounded bg-primary-container/20 text-primary-container border border-primary-container/30">
-            TP1: $${signal.tp1 ? signal.tp1.toFixed(2) : (signal.price * (isBuy ? 1.010 : 0.990)).toFixed(2)} ($1.00)
+            TP1: ${fmt(signal.tp1 || (signal.price * (isBuy ? 1.010 : 0.990)))} ($1.00)
           </span>
           <span class="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
-            TP2: $${signal.tp2 ? signal.tp2.toFixed(2) : (signal.price * (isBuy ? 1.020 : 0.980)).toFixed(2)} ($2.00)
+            TP2: ${fmt(signal.tp2 || (signal.price * (isBuy ? 1.020 : 0.980)))} ($2.00)
           </span>
           <span class="px-1.5 py-0.5 rounded bg-purple-400/20 text-purple-200 border border-purple-400/30">
-            TP3: $${signal.tp3 ? signal.tp3.toFixed(2) : (signal.price * (isBuy ? 1.030 : 0.970)).toFixed(2)} ($3.00)
+            TP3: ${fmt(signal.tp3 || (signal.price * (isBuy ? 1.030 : 0.970)))} ($3.00)
           </span>
           <span class="px-1.5 py-0.5 rounded bg-error/20 text-error border border-error/30">
-            SL: $${signal.sl ? signal.sl.toFixed(2) : (signal.price * (isBuy ? 0.995 : 1.005)).toFixed(2)} (-$0.50)
+            SL: ${fmt(signal.sl || (signal.price * (isBuy ? 0.995 : 1.005)))} (-$0.50)
           </span>
         </div>
       `;
@@ -1861,7 +1870,7 @@ window.TrendTraderEngine = {
             <span class="text-[10px] text-white/50 font-mono shrink-0">${subHeader}</span>
           </div>
           <div class="text-sm font-bold text-white mt-0.5 truncate">
-            ${signal.pair} • <span class="font-mono">$${(signal.price || 0).toFixed(2)}</span>
+            ${signal.pair} • <span class="font-mono">${fmt(signal.price || 0)}</span>
             <span class="text-[10px] px-1.5 py-0.2 rounded font-mono ml-1 bg-white/10 text-white/80">${signal.timeframe || '5m'}</span>
           </div>
           ${bottomRowHtml}
@@ -2868,6 +2877,37 @@ window.TrendTraderAlerts = {
     } catch (e) { }
   },
 
+  _sessionStartSec: Math.floor(Date.now() / 1000),
+  _seededFavoriteSymbols: new Set(),
+  _favoriteAddedAt: {},
+  _bgStateCache: {},
+  _bgEvalInFlight: {},
+  _bgTickThrottle: {},
+
+  normalizeFavoriteBase: function (symbolOrPair) {
+    if (!symbolOrPair) return '';
+    let s = String(symbolOrPair).toUpperCase().replace(/\.P$/i, '').replace(/PERP$/i, '').replace(/[\s\-_/.]/g, '');
+    s = s.replace(/USDT$/i, '').replace(/USDC$/i, '').replace(/BUSD$/i, '').replace(/USD$/i, '').trim();
+    // Reverse exchange multiplier prefixes/suffixes (1000PEPE -> PEPE, SHIB1000 -> SHIB)
+    if (s === 'SHIB1000') return 'SHIB';
+    s = s.replace(/^(1000000|10000|1000)/, '');
+    return s;
+  },
+
+  toBybitContract: function (baseSymbol) {
+    const b = this.normalizeFavoriteBase(baseSymbol);
+    if (b === 'PEPE') return '1000PEPEUSDT';
+    if (b === 'BONK') return '1000BONKUSDT';
+    if (b === 'FLOKI') return '1000FLOKIUSDT';
+    if (b === 'SHIB') return 'SHIB1000USDT';
+    if (b === 'LUNC') return '1000LUNCUSDT';
+    if (b === 'XEC') return '1000XECUSDT';
+    if (b === 'RATS') return '1000RATSUSDT';
+    if (b === 'SATS') return '10000SATSUSDT';
+    if (b === 'CAT') return '1000000CATUSDT';
+    return `${b}USDT`;
+  },
+
   getMonitoredFavorites: function () {
     if (window.FavoritesManager && typeof window.FavoritesManager.getFavorites === 'function') {
       const favs = window.FavoritesManager.getFavorites();
@@ -2882,19 +2922,33 @@ window.TrendTraderAlerts = {
 
   isFavoriteCoin: function (symbolOrPair) {
     if (!symbolOrPair) return false;
-    const clean = String(symbolOrPair).toUpperCase().replace(/\.P$/i, '').replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').trim();
+    const clean = this.normalizeFavoriteBase(symbolOrPair);
+    if (!clean) return false;
     const favs = this.getMonitoredFavorites();
-    return favs.some(f => {
-      const fClean = String(f).toUpperCase().replace(/\.P$/i, '').replace(/[\s\-_/.]/g, '').replace(/USDT$/i, '').replace(/USD$/i, '').trim();
-      return fClean === clean;
-    });
+    return favs.some(f => this.normalizeFavoriteBase(f) === clean);
   },
 
   syncFavorites: function (favs) {
     const list = favs || this.getMonitoredFavorites();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const activeBases = new Set(list.map(f => this.normalizeFavoriteBase(f)));
+
+    // Record exact add-time for newly starred coins and purge removed coins from caches
+    for (const base of activeBases) {
+      if (!this._seededFavoriteSymbols.has(base) && !this._favoriteAddedAt[base]) {
+        this._favoriteAddedAt[base] = nowSec;
+      }
+    }
+    for (const cachedBase of Object.keys(this._bgStateCache)) {
+      if (!activeBases.has(cachedBase)) {
+        delete this._bgStateCache[cachedBase];
+        this._seededFavoriteSymbols.delete(cachedBase);
+      }
+    }
+
     console.log('[TrendTraderAlerts] Dynamically syncing notifications to favorites:', list);
     if (this.isAlertsEnabled()) {
-      this.startBackgroundMonitor();
+      this.startBackgroundMonitor(this._bgInterval || '5m');
     }
     if ('Notification' in window && Notification.permission === 'granted') {
       this.subscribeToCloudPush(list).catch(() => { });
@@ -2910,7 +2964,7 @@ window.TrendTraderAlerts = {
     localStorage.setItem(this.STORAGE_KEY, val ? 'true' : 'false');
     if (val) {
       this.initAudioUnlock();
-      this.startBackgroundMonitor();
+      this.startBackgroundMonitor(this._bgInterval || '5m');
     } else {
       this.stopBackgroundMonitor();
     }
@@ -2923,7 +2977,7 @@ window.TrendTraderAlerts = {
     this.initAudioUnlock();
     // Register Service Worker for mobile lockscreen notifications
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').then(reg => {
+      navigator.serviceWorker.register('/sw.js').then(() => {
         console.log('[AlphaChart AI] Mobile push service worker registered');
         if (this.isAlertsEnabled() && ('Notification' in window) && Notification.permission === 'granted') {
           this.subscribeToCloudPush();
@@ -2939,8 +2993,16 @@ window.TrendTraderAlerts = {
       this.syncFavorites(favs);
     });
 
-    if (this.isAlertsEnabled()) {
-      this.startBackgroundMonitor();
+    // Wait for DOMContentLoaded so FavoritesManager & Auth/UserSyncModule are loaded before initial stream boot
+    const startMonitor = () => {
+      if (this.isAlertsEnabled()) {
+        this.startBackgroundMonitor('5m');
+      }
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => setTimeout(startMonitor, 150));
+    } else {
+      setTimeout(startMonitor, 150);
     }
   },
 
@@ -3093,7 +3155,7 @@ window.TrendTraderAlerts = {
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
         osc.start(now);
         osc.stop(now + 0.65);
-      } else if (signalType === 'TP2') {
+      } else if (signalType === 'TP2' || signalType === 'TP3') {
         // Triumphant triple ascending victory chord (1046.5Hz -> 1318.5Hz -> 2093Hz - C6-E6-C7)
         osc.type = 'sine';
         osc.frequency.setValueAtTime(1046.5, now);
@@ -3161,9 +3223,10 @@ window.TrendTraderAlerts = {
     }
 
     // Deduplication Key: Guarantee each event is notified EXACTLY ONCE!
-    const cleanPair = (signal.pair || 'UNKNOWN').replace(/[\s\-_/]/g, '').toUpperCase();
+    const rawPairNorm = (signal.pair || signal.symbol || 'UNKNOWN').replace(/[\s\-_/]/g, '').toUpperCase().replace(/USD$/, '');
+    const cleanPair = rawPairNorm.endsWith('USDT') ? rawPairNorm : `${rawPairNorm}USDT`;
     const eventTime = signal.candleTime || signal.time || Math.floor(Date.now() / 60000);
-    const eventType = signal.type; // BUY, SELL, TP1, TP2, SL
+    const eventType = signal.type; // BUY, SELL, TP1, TP2, TP3, SL
     const dedupeKey = signal.dedupeKey || `${cleanPair}_${eventTime}_${eventType}`;
 
     // Test alerts pass signal.isTest = true to bypass deduplication on demand
@@ -3181,46 +3244,49 @@ window.TrendTraderAlerts = {
     this.saveSignalToHistory(signal);
 
     const entryPrice = typeof signal.price === 'number' ? signal.price : parseFloat(signal.price) || 0;
+    const fmt = (val) => (window.TrendTraderEngine && typeof window.TrendTraderEngine.formatPrice === 'function')
+      ? window.TrendTraderEngine.formatPrice(val)
+      : Number(val || 0).toFixed(2);
     let title = '';
     let body = '';
     let toastMsg = '';
 
     if (signal.type === 'BUY') {
-      const tp1Text = signal.tp1 ? `$${signal.tp1.toFixed(2)} ($1.00)` : `$${(entryPrice * 1.010).toFixed(2)} ($1.00)`;
-      const tp2Text = signal.tp2 ? `$${signal.tp2.toFixed(2)} ($2.00)` : `$${(entryPrice * 1.020).toFixed(2)} ($2.00)`;
-      const tp3Text = signal.tp3 ? `$${signal.tp3.toFixed(2)} ($3.00)` : `$${(entryPrice * 1.030).toFixed(2)} ($3.00)`;
-      const slText = signal.sl ? `$${signal.sl.toFixed(2)} (-$0.50)` : `$${(entryPrice * 0.995).toFixed(2)} (-$0.50)`;
+      const tp1Text = signal.tp1 ? `$${fmt(signal.tp1)} ($1.00)` : `$${fmt(entryPrice * 1.010)} ($1.00)`;
+      const tp2Text = signal.tp2 ? `$${fmt(signal.tp2)} ($2.00)` : `$${fmt(entryPrice * 1.020)} ($2.00)`;
+      const tp3Text = signal.tp3 ? `$${fmt(signal.tp3)} ($3.00)` : `$${fmt(entryPrice * 1.030)} ($3.00)`;
+      const slText = signal.sl ? `$${fmt(signal.sl)} (-$0.50)` : `$${fmt(entryPrice * 0.995)} (-$0.50)`;
       title = `🟢 BUY SIGNAL CONFIRMED: ${signal.pair}`;
-      body = `Trend Trader Stop flipped BULLISH! Entry: $${entryPrice.toFixed(2)} (${signal.timeframe || '5m'}).\n🎯 TP1: ${tp1Text} | TP2: ${tp2Text} | TP3: ${tp3Text}\n🛑 SL: ${slText}\nCandle closed & verified!`;
-      toastMsg = `🚨 BUY SIGNAL on ${signal.pair} at $${entryPrice.toFixed(2)}! Confirmed on candle close.`;
+      body = `Trend Trader Stop flipped BULLISH! Entry: $${fmt(entryPrice)} (${signal.timeframe || '5m'}).\n🎯 TP1: ${tp1Text} | TP2: ${tp2Text} | TP3: ${tp3Text}\n🛑 SL: ${slText}\nCandle closed & verified!`;
+      toastMsg = `🚨 BUY SIGNAL on ${signal.pair} at $${fmt(entryPrice)}! Confirmed on candle close.`;
     } else if (signal.type === 'SELL') {
-      const tp1Text = signal.tp1 ? `$${signal.tp1.toFixed(2)} ($1.00)` : `$${(entryPrice * 0.990).toFixed(2)} ($1.00)`;
-      const tp2Text = signal.tp2 ? `$${signal.tp2.toFixed(2)} ($2.00)` : `$${(entryPrice * 0.980).toFixed(2)} ($2.00)`;
-      const tp3Text = signal.tp3 ? `$${signal.tp3.toFixed(2)} ($3.00)` : `$${(entryPrice * 0.970).toFixed(2)} ($3.00)`;
-      const slText = signal.sl ? `$${signal.sl.toFixed(2)} (-$0.50)` : `$${(entryPrice * 1.005).toFixed(2)} (-$0.50)`;
+      const tp1Text = signal.tp1 ? `$${fmt(signal.tp1)} ($1.00)` : `$${fmt(entryPrice * 0.990)} ($1.00)`;
+      const tp2Text = signal.tp2 ? `$${fmt(signal.tp2)} ($2.00)` : `$${fmt(entryPrice * 0.980)} ($2.00)`;
+      const tp3Text = signal.tp3 ? `$${fmt(signal.tp3)} ($3.00)` : `$${fmt(entryPrice * 0.970)} ($3.00)`;
+      const slText = signal.sl ? `$${fmt(signal.sl)} (-$0.50)` : `$${fmt(entryPrice * 1.005)} (-$0.50)`;
       title = `🔴 SELL SIGNAL CONFIRMED: ${signal.pair}`;
-      body = `Trend Trader Stop flipped BEARISH! Entry: $${entryPrice.toFixed(2)} (${signal.timeframe || '5m'}).\n🎯 TP1: ${tp1Text} | TP2: ${tp2Text} | TP3: ${tp3Text}\n🛑 SL: ${slText}\nCandle closed & verified!`;
-      toastMsg = `🚨 SELL SIGNAL on ${signal.pair} at $${entryPrice.toFixed(2)}! Confirmed on candle close.`;
+      body = `Trend Trader Stop flipped BEARISH! Entry: $${fmt(entryPrice)} (${signal.timeframe || '5m'}).\n🎯 TP1: ${tp1Text} | TP2: ${tp2Text} | TP3: ${tp3Text}\n🛑 SL: ${slText}\nCandle closed & verified!`;
+      toastMsg = `🚨 SELL SIGNAL on ${signal.pair} at $${fmt(entryPrice)}! Confirmed on candle close.`;
     } else if (signal.type === 'TP1') {
       const profit = signal.pnl ? `+$${signal.pnl.toFixed(2)}` : '+$1.00';
       title = `🎯 TP1 HIT (+10%): ${signal.pair}`;
-      body = `Take Profit 1 achieved at $${entryPrice.toFixed(2)} (+1.0% gain)! Profit: ${profit}. First target secured!`;
-      toastMsg = `🎯 TP1 HIT on ${signal.pair} at $${entryPrice.toFixed(2)}! Profit: ${profit} (+10%)`;
+      body = `Take Profit 1 achieved at $${fmt(entryPrice)} (+1.0% gain)! Profit: ${profit}. First target secured!`;
+      toastMsg = `🎯 TP1 HIT on ${signal.pair} at $${fmt(entryPrice)}! Profit: ${profit} (+10%)`;
     } else if (signal.type === 'TP2') {
       const profit = signal.pnl ? `+$${signal.pnl.toFixed(2)}` : '+$2.00';
       title = `🎯🎯 TP2 HIT (+20%): ${signal.pair}`;
-      body = `Take Profit 2 achieved at $${entryPrice.toFixed(2)} (+2.0% gain)! Profit: ${profit}. Target 2 secured!`;
-      toastMsg = `🎯🎯 TP2 HIT on ${signal.pair} at $${entryPrice.toFixed(2)}! Profit: ${profit} (+20%)`;
+      body = `Take Profit 2 achieved at $${fmt(entryPrice)} (+2.0% gain)! Profit: ${profit}. Target 2 secured!`;
+      toastMsg = `🎯🎯 TP2 HIT on ${signal.pair} at $${fmt(entryPrice)}! Profit: ${profit} (+20%)`;
     } else if (signal.type === 'TP3') {
       const profit = signal.pnl ? `+$${signal.pnl.toFixed(2)}` : '+$3.00';
       title = `🚀 TAKE PROFIT 3 HIT (+30%): ${signal.pair}`;
-      body = `Take Profit 3 achieved at $${entryPrice.toFixed(2)} (+3.0% gain)! Profit: ${profit}. Max target achieved!`;
-      toastMsg = `🚀 TP3 HIT on ${signal.pair} at $${entryPrice.toFixed(2)}! Profit: ${profit} (+30%)`;
+      body = `Take Profit 3 achieved at $${fmt(entryPrice)} (+3.0% gain)! Profit: ${profit}. Max target achieved!`;
+      toastMsg = `🚀 TP3 HIT on ${signal.pair} at $${fmt(entryPrice)}! Profit: ${profit} (+30%)`;
     } else if (signal.type === 'SL') {
       const loss = signal.pnl ? `-$${Math.abs(signal.pnl).toFixed(2)}` : '-$0.50';
       title = `🛑 STOP LOSS HIT (-5%): ${signal.pair}`;
-      body = `Stop Loss reached at $${entryPrice.toFixed(2)} (-5.0% loss). PnL: ${loss}. Capital protection exit executed.`;
-      toastMsg = `🛑 STOP LOSS HIT on ${signal.pair} at $${entryPrice.toFixed(2)} (${loss})`;
+      body = `Stop Loss reached at $${fmt(entryPrice)} (-5.0% loss). PnL: ${loss}. Capital protection exit executed.`;
+      toastMsg = `🛑 STOP LOSS HIT on ${signal.pair} at $${fmt(entryPrice)} (${loss})`;
     }
 
     const notificationOptions = {
@@ -3238,20 +3304,22 @@ window.TrendTraderAlerts = {
     };
 
     // Mobile Phone Notification via Service Worker (Android & iOS PWA lockscreens)
-    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-      navigator.serviceWorker.ready.then(reg => {
-        reg.showNotification(title, notificationOptions);
-      }).catch(() => {
-        try { new Notification(title, notificationOptions); } catch (e) { }
-      });
-    } else if ('Notification' in window && Notification.permission === 'granted') {
-      try {
-        new Notification(title, notificationOptions);
-      } catch (e) {
-        if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.ready.then(reg => {
-            reg.showNotification(title, notificationOptions);
-          }).catch(() => { });
+    if ('Notification' in window && Notification.permission === 'granted') {
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.ready.then(reg => {
+          reg.showNotification(title, notificationOptions);
+        }).catch(() => {
+          try { new Notification(title, notificationOptions); } catch (e) { }
+        });
+      } else {
+        try {
+          new Notification(title, notificationOptions);
+        } catch (e) {
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.ready.then(reg => {
+              reg.showNotification(title, notificationOptions);
+            }).catch(() => { });
+          }
         }
       }
     }
@@ -3288,110 +3356,474 @@ window.TrendTraderAlerts = {
     if (!favorites || favorites.length === 0) return;
 
     let binanceInterval = '5m';
-    if (interval === '60' || interval === '1h') binanceInterval = '1h';
-    else if (interval === '15' || interval === '15m') binanceInterval = '15m';
+    let bybitInterval = '5';
+    if (interval === '60' || interval === '1h') {
+      binanceInterval = '1h';
+      bybitInterval = '60';
+    } else if (interval === '15' || interval === '15m') {
+      binanceInterval = '15m';
+      bybitInterval = '15';
+    }
 
-    this._bgInterval = interval;
+    this._bgInterval = binanceInterval;
     this._bgMonitorActive = true;
 
-    // Multi-stream combined WebSocket for all active favorite coins
-    const streamNames = favorites.map(f => {
-      const clean = String(f).toLowerCase().replace(/[\s\-_/.]/g, '').replace(/usdt$/i, '').replace(/usd$/i, '');
-      return `${clean}usdt@kline_${binanceInterval}`;
-    });
+    const bybitContracts = favorites.map(f => this.toBybitContract(f));
+    const binanceStreams = Array.from(new Set(
+      bybitContracts.flatMap(sym => [
+        `${sym.toLowerCase()}@kline_${binanceInterval}`,
+        `${this.normalizeFavoriteBase(sym).toLowerCase()}usdt@kline_${binanceInterval}`
+      ])
+    ));
 
-    const wsUrl = `wss://data-stream.binance.vision/stream?streams=${streamNames.join('/')}`;
+    // Channel 1: Binance USDⓈ-M Futures Combined WebSocket
     try {
-      this._bgWs = new WebSocket(wsUrl);
+      const fUrl = `wss://fstream.binance.com/stream?streams=${binanceStreams.join('/')}`;
+      const fWs = new WebSocket(fUrl);
+      this._bgWsFutures = fWs;
 
-      this._bgWs.onmessage = async (event) => {
+      fWs.onmessage = (event) => {
+        if (this._bgWsFutures !== fWs) return;
         try {
           const msg = JSON.parse(event.data);
           const payload = msg.data || msg;
           if (!payload || !payload.k) return;
           const k = payload.k;
-          const symbol = (payload.s || k.s || '').toUpperCase();
-          const baseSymbol = symbol.replace(/USDT$/i, '');
+          const baseSymbol = this.normalizeFavoriteBase(payload.s || k.s || '');
+          if (!baseSymbol || !this.isFavoriteCoin(baseSymbol)) return;
 
-          // Strictly drop if coin was removed from favorites
-          if (!this.isFavoriteCoin(baseSymbol)) return;
+          const candle = {
+            time: Math.floor(k.t / 1000),
+            open: parseFloat(k.o),
+            high: parseFloat(k.h),
+            low: parseFloat(k.l),
+            close: parseFloat(k.c),
+            volume: parseFloat(k.v)
+          };
+          this.handleFavoriteStreamKline(baseSymbol, binanceInterval, candle, k.x === true);
+        } catch (e) { }
+      };
 
-          // When a candle closes on any favorite coin
-          if (k.x === true) {
-            const closedCandle = {
-              time: Math.floor(k.t / 1000),
-              open: parseFloat(k.o),
-              high: parseFloat(k.h),
-              low: parseFloat(k.l),
-              close: parseFloat(k.c),
-              volume: parseFloat(k.v)
+      fWs.onclose = () => {
+        if (this._bgWsFutures !== fWs) return;
+        if (this._bgMonitorActive) {
+          this._bgRetryFutures = setTimeout(() => {
+            if (this._bgMonitorActive && this._bgWsFutures === fWs) this.startBackgroundMonitor(this._bgInterval);
+          }, 5000);
+        }
+      };
+    } catch (e) { }
+
+    // Channel 2: Binance Spot Vision Combined WebSocket (backup for spot-only listings)
+    const spotStreams = favorites.map(f => `${this.normalizeFavoriteBase(f).toLowerCase()}usdt@kline_${binanceInterval}`);
+    try {
+      const wsUrl = `wss://data-stream.binance.vision/stream?streams=${spotStreams.join('/')}`;
+      const sWs = new WebSocket(wsUrl);
+      this._bgWs = sWs;
+
+      sWs.onmessage = (event) => {
+        if (this._bgWs !== sWs) return;
+        try {
+          const msg = JSON.parse(event.data);
+          const payload = msg.data || msg;
+          if (!payload || !payload.k) return;
+          const k = payload.k;
+          const baseSymbol = this.normalizeFavoriteBase(payload.s || k.s || '');
+          if (!baseSymbol || !this.isFavoriteCoin(baseSymbol)) return;
+
+          const candle = {
+            time: Math.floor(k.t / 1000),
+            open: parseFloat(k.o),
+            high: parseFloat(k.h),
+            low: parseFloat(k.l),
+            close: parseFloat(k.c),
+            volume: parseFloat(k.v)
+          };
+          this.handleFavoriteStreamKline(baseSymbol, binanceInterval, candle, k.x === true);
+        } catch (e) { }
+      };
+
+      sWs.onclose = () => {
+        if (this._bgWs !== sWs) return;
+        if (this._bgMonitorActive) {
+          this._bgRetrySpot = setTimeout(() => {
+            if (this._bgMonitorActive && this._bgWs === sWs) this.startBackgroundMonitor(this._bgInterval);
+          }, 5000);
+        }
+      };
+    } catch (err) {
+      console.warn('Background Spot WS error:', err);
+    }
+
+    // Channel 3: Bybit Linear Public WebSocket (catches EVAA, ENA, 1000PEPE, and all Bybit-first coins)
+    try {
+      const bWs = new WebSocket('wss://stream.bybit.com/v5/public/linear');
+      this._bgWsBybit = bWs;
+
+      bWs.onopen = () => {
+        if (this._bgWsBybit !== bWs) { try { bWs.close(); } catch (e) { } return; }
+        const topics = bybitContracts.map(sym => `kline.${bybitInterval}.${sym}`);
+        if (topics.length > 0) {
+          bWs.send(JSON.stringify({ op: 'subscribe', args: topics }));
+        }
+      };
+
+      bWs.onmessage = (event) => {
+        if (this._bgWsBybit !== bWs) return;
+        try {
+          const msg = JSON.parse(event.data);
+          if (!msg || !msg.topic || !msg.topic.startsWith('kline.') || !Array.isArray(msg.data)) return;
+          const topicSym = msg.topic.split('.')[2] || '';
+          const baseSymbol = this.normalizeFavoriteBase(topicSym);
+          if (!baseSymbol || !this.isFavoriteCoin(baseSymbol)) return;
+
+          for (const row of msg.data) {
+            const candle = {
+              time: Math.floor(parseInt(row.start, 10) / 1000),
+              open: parseFloat(row.open),
+              high: parseFloat(row.high),
+              low: parseFloat(row.low),
+              close: parseFloat(row.close),
+              volume: parseFloat(row.volume || 0)
             };
-
-            const curEngineSym = (window.TrendTraderEngine && window.TrendTraderEngine.currentPair || '').toUpperCase().replace(/[\s\-_/]/g, '').replace(/USDT$/i, '');
-            if (curEngineSym === baseSymbol) {
-              window.TrendTraderEngine.onCandleClosed(baseSymbol, binanceInterval, closedCandle);
-            } else {
-              this.evaluateBackgroundCandleClose(baseSymbol, binanceInterval, closedCandle);
-            }
+            this.handleFavoriteStreamKline(baseSymbol, binanceInterval, candle, row.confirm === true);
           }
         } catch (e) { }
       };
 
-      this._bgWs.onclose = () => {
+      bWs.onclose = () => {
+        if (this._bgWsBybit !== bWs) return;
         if (this._bgMonitorActive) {
-          setTimeout(() => {
-            if (this._bgMonitorActive) this.startBackgroundMonitor(this._bgInterval);
-          }, 4000);
+          this._bgRetryBybit = setTimeout(() => {
+            if (this._bgMonitorActive && this._bgWsBybit === bWs) this.startBackgroundMonitor(this._bgInterval);
+          }, 5000);
         }
       };
-    } catch (err) {
-      console.warn('Background monitor WS error:', err);
+    } catch (e) { }
+
+    // Channel 4: Immediate seed + 30s safety poller (covers Gate.io/MEXC coins & mobile wakeups)
+    this.evaluateAllFavorites(binanceInterval);
+    this._bgPollTimer = setInterval(() => {
+      if (this._bgMonitorActive && this.isAlertsEnabled()) {
+        this.evaluateAllFavorites(this._bgInterval || '5m');
+      }
+    }, 30000);
+
+    // Trigger exact 5-minute candle boundary check (2.5s after candle close)
+    this.scheduleBoundaryCheck(binanceInterval);
+  },
+
+  scheduleBoundaryCheck: function (interval = '5m') {
+    if (this._bgBoundaryTimer) {
+      clearTimeout(this._bgBoundaryTimer);
+      this._bgBoundaryTimer = null;
+    }
+    if (!this._bgMonitorActive || !this.isAlertsEnabled()) return;
+
+    const periodMs = (interval === '1h' || interval === '60')
+      ? 3600000
+      : ((interval === '15m' || interval === '15') ? 900000 : 300000);
+    const now = Date.now();
+    const nextBoundary = Math.ceil(now / periodMs) * periodMs + 2500;
+    const delay = Math.max(2000, nextBoundary - now);
+
+    this._bgBoundaryTimer = setTimeout(() => {
+      if (this._bgMonitorActive && this.isAlertsEnabled()) {
+        this.evaluateAllFavorites(interval, true);
+        this.scheduleBoundaryCheck(interval);
+      }
+    }, delay);
+  },
+
+  evaluateAllFavorites: async function (interval = '5m', forceFresh = false) {
+    if (!this.isAlertsEnabled()) return;
+    const favorites = this.getMonitoredFavorites();
+    if (!favorites || favorites.length === 0) return;
+
+    await Promise.all(favorites.map(fav => {
+      const base = this.normalizeFavoriteBase(fav);
+      if (!base) return Promise.resolve();
+      return this.evaluateBackgroundCandleClose(base, interval, null, forceFresh);
+    }));
+
+    // Keep 24/7 cloud push notifications warm when permission is granted & tab is visible
+    if ('Notification' in window && Notification.permission === 'granted' && !document.hidden) {
+      const now = Date.now();
+      if (!this._lastCronPingAt || now - this._lastCronPingAt >= 120000) {
+        this._lastCronPingAt = now;
+        fetch('/api/alerts/cron').catch(() => { });
+      }
     }
   },
 
-  evaluateBackgroundCandleClose: async function (baseSymbol, interval, candle) {
-    if (!this.isFavoriteCoin(baseSymbol)) return;
+  handleFavoriteStreamKline: function (baseSymbol, interval, candle, isClosed) {
+    if (!this.isAlertsEnabled() || !this.isFavoriteCoin(baseSymbol) || !candle || isNaN(candle.close)) return;
+
+    const curEngineSym = this.normalizeFavoriteBase(
+      (window.TrendTraderEngine && window.TrendTraderEngine.currentPair) || ''
+    );
+    const isActiveTtrChart = Boolean(
+      window.TrendTraderEngine &&
+      window.TrendTraderEngine.isLiveStreamActive &&
+      window.App && window.App.activeTab === 'charts' &&
+      window.ScannerModule && window.ScannerModule.fullChartMode === 'ttr' &&
+      curEngineSym === baseSymbol
+    );
+
+    if (isClosed) {
+      if (isActiveTtrChart) {
+        window.TrendTraderEngine.onCandleClosed(`${baseSymbol}USDT`, interval, candle);
+      } else {
+        this.evaluateBackgroundCandleClose(baseSymbol, interval, candle, true);
+      }
+      return;
+    }
+
+    // Intra-candle live tick: check TP1, TP2, TP3, and SL immediately on background favorites
+    if (!isActiveTtrChart) {
+      const now = Date.now();
+      const lastTick = this._bgTickThrottle[baseSymbol] || 0;
+      if (now - lastTick >= 4000) {
+        this._bgTickThrottle[baseSymbol] = now;
+        this.checkLiveFavoriteTick(baseSymbol, interval, candle);
+      }
+    }
+  },
+
+  checkLiveFavoriteTick: function (baseSymbol, interval, candle) {
+    const cached = this._bgStateCache[baseSymbol];
+    if (!cached || !cached.perf || !cached.perf.evaluatedSignals || cached.perf.evaluatedSignals.length === 0) {
+      return;
+    }
+    const activeTrade = cached.perf.evaluatedSignals[cached.perf.evaluatedSignals.length - 1];
+    const isTradeInPlay = activeTrade && (activeTrade.reason === 'In Play' || activeTrade.outcome === 'active') && !activeTrade.tpEvents?.some(e => e.level === 'SL');
+    if (!isTradeInPlay) return;
+
+    const isBuy = activeTrade.type === 'BUY';
+    const entry = activeTrade.entryPrice;
+    if (!entry || entry <= 0) return;
+
+    const highRoe = isBuy ? ((candle.high - entry) / entry) * 1000 : ((entry - candle.low) / entry) * 1000;
+    const lowRoe = isBuy ? ((candle.low - entry) / entry) * 1000 : ((entry - candle.high) / entry) * 1000;
+    const cleanSymbol = `${baseSymbol}USDT`;
+    const displayPair = `${baseSymbol} / USDT`;
+    const tradeTime = activeTrade.time;
+
+    const milestones = [
+      { hit: highRoe >= 10.0, level: 'TP1', price: isBuy ? entry * 1.010 : entry * 0.990, pnl: 1.00 },
+      { hit: highRoe >= 20.0, level: 'TP2', price: isBuy ? entry * 1.020 : entry * 0.980, pnl: 2.00 },
+      { hit: highRoe >= 30.0, level: 'TP3', price: isBuy ? entry * 1.030 : entry * 0.970, pnl: 3.00 }
+    ];
+
+    if (!activeTrade.tpEvents) activeTrade.tpEvents = [];
+
+    for (const m of milestones) {
+      const key = `${cleanSymbol}_${tradeTime}_${m.level}`;
+      if (m.hit && !activeTrade.tpEvents.some(e => e.level === m.level) && !this.hasNotified(key)) {
+        activeTrade.tpEvents.push({ time: candle.time, level: m.level, text: m.level, isBuy });
+        this.sendNotification({
+          dedupeKey: key,
+          type: m.level,
+          pair: displayPair,
+          price: m.price,
+          timeframe: interval,
+          direction: activeTrade.type,
+          candleTime: tradeTime,
+          pnl: m.pnl
+        });
+      }
+    }
+
+    const slKey = `${cleanSymbol}_${tradeTime}_SL`;
+    if (lowRoe <= -5.0 && !activeTrade.tpEvents.some(e => e.level === 'SL') && !activeTrade.tpEvents.some(e => e.level === 'TP1') && !this.hasNotified(slKey)) {
+      activeTrade.tpEvents.push({ time: candle.time, level: 'SL', text: 'SL', isBuy });
+      activeTrade.reason = 'Hit -5.00% SL';
+      activeTrade.outcome = 'loss';
+      this.sendNotification({
+        dedupeKey: slKey,
+        type: 'SL',
+        pair: displayPair,
+        price: isBuy ? entry * 0.995 : entry * 1.005,
+        timeframe: interval,
+        direction: activeTrade.type,
+        candleTime: tradeTime,
+        pnl: -0.50
+      });
+    }
+  },
+
+  evaluateBackgroundCandleClose: async function (baseSymbol, interval, closedCandle, forceFresh = false) {
+    const cleanBase = this.normalizeFavoriteBase(baseSymbol);
+    if (!cleanBase || !this.isFavoriteCoin(cleanBase)) return;
+    if (this._bgEvalInFlight[cleanBase]) return;
+    this._bgEvalInFlight[cleanBase] = true;
+
     try {
       if (!window.TrendTraderEngine) return;
-      const res = await window.TrendTraderEngine.fetchCandles(baseSymbol, interval);
-      const candles = res && res.candles ? res.candles : (Array.isArray(res) ? res : null);
-      if (!candles || candles.length < 30) return;
+      const res = await window.TrendTraderEngine.fetchCandles(
+        `${cleanBase} / USDT`,
+        interval,
+        null,
+        { background: true, bypassCache: Boolean(closedCandle || forceFresh) }
+      );
+      const rawCandles = res && res.candles ? res.candles : (Array.isArray(res) ? res : null);
+      if (!rawCandles || rawCandles.length < 30) return;
 
-      const analysis = window.TrendTraderEngine.analyzeCandles(candles);
+      const candles = [...rawCandles];
+      if (closedCandle && closedCandle.time) {
+        const last = candles[candles.length - 1];
+        if (last.time === closedCandle.time) {
+          candles[candles.length - 1] = closedCandle;
+        } else if (closedCandle.time > last.time) {
+          candles.push(closedCandle);
+        }
+      }
+
+      const analysis = window.TrendTraderEngine.analyzeCandles(candles, {
+        symbol: `${cleanBase}USDT`,
+        timeframe: interval
+      });
       if (!analysis || !analysis.tags || analysis.tags.length === 0) return;
 
-      const lastIdx = candles.length - 1;
-      const lastTag = analysis.tags[lastIdx];
-      const prevTag = analysis.tags[lastIdx - 1];
-      const confirmedTag = lastTag || prevTag;
+      const perf = window.TrendTraderEngine.calculateDailySignalPerformance(
+        candles,
+        analysis.tags,
+        analysis.psar
+      );
 
-      if (confirmedTag === 'BUY' || confirmedTag === 'SELL') {
-        const trigCandle = lastTag ? candles[lastIdx] : candles[lastIdx - 1];
-        const displayPair = `${baseSymbol} / USDT`;
-        const dedupeKey = `${baseSymbol}USDT_${trigCandle.time}_${confirmedTag}`;
+      this._bgStateCache[cleanBase] = { candles, analysis, perf, updatedAt: Date.now() };
 
-        if (!this.hasNotified(dedupeKey)) {
-          this.sendNotification({
-            dedupeKey,
-            type: confirmedTag,
-            pair: displayPair,
-            price: trigCandle.close,
-            time: trigCandle.time,
-            candleTime: trigCandle.time,
-            timeframe: interval
-          });
+      const cleanSymbol = `${cleanBase}USDT`;
+      const displayPair = `${cleanBase} / USDT`;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const addedAtSec = this._favoriteAddedAt[cleanBase] || this._sessionStartSec;
+      const baselineCutoff = addedAtSec - 60;
+
+      // Seed historical events once per favorite per session to prevent boot/star spam
+      if (!this._seededFavoriteSymbols.has(cleanBase)) {
+        this._seededFavoriteSymbols.add(cleanBase);
+        this._suppressNotifiedSync = true;
+        for (let i = 0; i < candles.length; i++) {
+          const t = analysis.tags[i];
+          if ((t === 'BUY' || t === 'SELL') && candles[i].time <= baselineCutoff) {
+            this.markNotified(`${cleanSymbol}_${candles[i].time}_${t}`);
+          }
+        }
+        if (perf && perf.evaluatedSignals) {
+          for (const s of perf.evaluatedSignals) {
+            if (s.time <= baselineCutoff) {
+              if (s.tpEvents) {
+                for (const ev of s.tpEvents) {
+                  if (ev.time <= baselineCutoff) {
+                    this.markNotified(`${cleanSymbol}_${s.time}_${ev.level}`);
+                  }
+                }
+              }
+              if (s.outcome === 'win' || s.outcome === 'loss' || s.reason !== 'In Play') {
+                this.markNotified(`${cleanSymbol}_${s.time}_TP1`);
+                this.markNotified(`${cleanSymbol}_${s.time}_TP2`);
+                this.markNotified(`${cleanSymbol}_${s.time}_TP3`);
+                this.markNotified(`${cleanSymbol}_${s.time}_SL`);
+              }
+            }
+          }
+        }
+        this._suppressNotifiedSync = false;
+      }
+
+      // Verify coin wasn't unstarred while async candle fetch ran
+      if (!this.isFavoriteCoin(cleanBase)) return;
+
+      // 1. Check latest closed/current candles for newly confirmed BUY / SELL signals
+      const recentCutoff = Math.max(baselineCutoff, nowSec - 900);
+      for (let idx = Math.max(0, candles.length - 3); idx < candles.length; idx++) {
+        const tag = analysis.tags[idx];
+        const trigCandle = candles[idx];
+        if ((tag === 'BUY' || tag === 'SELL') && trigCandle && trigCandle.time >= recentCutoff) {
+          // Only trigger BUY/SELL on confirmed closed candle (or passed closedCandle)
+          const isConfirmedClosed = (idx < candles.length - 1) || Boolean(closedCandle && trigCandle.time === closedCandle.time);
+          if (!isConfirmedClosed) continue;
+
+          const dedupeKey = `${cleanSymbol}_${trigCandle.time}_${tag}`;
+          if (!this.hasNotified(dedupeKey)) {
+            const isBuy = tag === 'BUY';
+            const entryPrice = trigCandle.close;
+            this.sendNotification({
+              dedupeKey,
+              type: tag,
+              pair: displayPair,
+              price: entryPrice,
+              time: trigCandle.time,
+              candleTime: trigCandle.time,
+              timeframe: interval,
+              tp1: isBuy ? entryPrice * 1.010 : entryPrice * 0.990,
+              tp2: isBuy ? entryPrice * 1.020 : entryPrice * 0.980,
+              tp3: isBuy ? entryPrice * 1.030 : entryPrice * 0.970,
+              sl: isBuy ? entryPrice * 0.995 : entryPrice * 1.005
+            });
+          }
+        }
+      }
+
+      // 2. Check TP1, TP2, TP3, and SL milestones on active / recently closed favorite trades
+      if (perf && perf.evaluatedSignals) {
+        for (const s of perf.evaluatedSignals) {
+          if (!s.tpEvents || s.tpEvents.length === 0) continue;
+          for (const ev of s.tpEvents) {
+            if (ev.time < recentCutoff) continue;
+            const eventKey = `${cleanSymbol}_${s.time}_${ev.level}`;
+            if (!this.hasNotified(eventKey)) {
+              const isBuy = s.type === 'BUY';
+              const targetPrice = ev.level === 'TP3'
+                ? (isBuy ? s.entryPrice * 1.030 : s.entryPrice * 0.970)
+                : ev.level === 'TP2'
+                  ? (isBuy ? s.entryPrice * 1.020 : s.entryPrice * 0.980)
+                  : ev.level === 'TP1'
+                    ? (isBuy ? s.entryPrice * 1.010 : s.entryPrice * 0.990)
+                    : (isBuy ? s.entryPrice * 0.995 : s.entryPrice * 1.005);
+              this.sendNotification({
+                dedupeKey: eventKey,
+                type: ev.level,
+                pair: displayPair,
+                price: targetPrice,
+                timeframe: interval,
+                candleTime: s.time,
+                direction: s.type,
+                entryPrice: s.entryPrice,
+                exitPrice: s.exitPrice,
+                pnl: ev.level === 'TP3' ? 3.00 : (ev.level === 'TP2' ? 2.00 : (ev.level === 'TP1' ? 1.00 : -0.50))
+              });
+            }
+          }
         }
       }
     } catch (e) {
-      console.warn(`[Background Evaluation Error] ${baseSymbol}:`, e);
+      console.warn(`[Background Evaluation Error] ${cleanBase}:`, e);
+    } finally {
+      this._bgEvalInFlight[cleanBase] = false;
     }
   },
 
   stopBackgroundMonitor: function () {
     this._bgMonitorActive = false;
-    if (this._bgWs) {
-      try { this._bgWs.close(); } catch (e) { }
-      this._bgWs = null;
+    if (this._bgPollTimer) {
+      clearInterval(this._bgPollTimer);
+      this._bgPollTimer = null;
+    }
+    if (this._bgBoundaryTimer) {
+      clearTimeout(this._bgBoundaryTimer);
+      this._bgBoundaryTimer = null;
+    }
+    if (this._bgRetryFutures) { clearTimeout(this._bgRetryFutures); this._bgRetryFutures = null; }
+    if (this._bgRetrySpot) { clearTimeout(this._bgRetrySpot); this._bgRetrySpot = null; }
+    if (this._bgRetryBybit) { clearTimeout(this._bgRetryBybit); this._bgRetryBybit = null; }
+
+    for (const sockKey of ['_bgWs', '_bgWsFutures', '_bgWsBybit']) {
+      if (this[sockKey]) {
+        const s = this[sockKey];
+        this[sockKey] = null;
+        try { s.close(); } catch (e) { }
+      }
     }
   },
 
