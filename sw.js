@@ -1,5 +1,5 @@
 // AlphaChart AI - Institutional PWA Service Worker (Mobile & Desktop)
-const CACHE_NAME = 'alphachart-pwa-v39';
+const CACHE_NAME = 'alphachart-pwa-v40';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',

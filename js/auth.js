@@ -12,8 +12,13 @@ window.AuthModule = {
   STORAGE_TIME: 'alphachart_auth_timestamp',
 
   init: function () {
-    this.bindEvents();
+    try {
+      this.bindEvents();
+    } catch (e) {
+      console.error('[AlphaChart AI] Auth event binding failed:', e);
+    }
     this.checkSession();
+    window.__alphachartBootReady = true;
   },
 
   /**

@@ -2977,7 +2977,18 @@ window.TrendTraderAlerts = {
     this.initAudioUnlock();
     // Register Service Worker for mobile lockscreen notifications
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').then(() => {
+      // When a new deploy's service worker takes over an already-controlled page, reload once so
+      // the page runs the fresh HTML/JS instead of a stale mix from the previous version.
+      const hadController = !!navigator.serviceWorker.controller;
+      let reloadedForUpdate = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || reloadedForUpdate) return;
+        reloadedForUpdate = true;
+        window.location.reload();
+      });
+
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((registration) => {
+        registration.update().catch(() => { });
         console.log('[AlphaChart AI] Mobile push service worker registered');
         if (this.isAlertsEnabled() && ('Notification' in window) && Notification.permission === 'granted') {
           this.subscribeToCloudPush();
