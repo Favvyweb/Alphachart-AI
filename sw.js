@@ -1,5 +1,5 @@
 // AlphaChart AI - Institutional PWA Service Worker (Mobile & Desktop)
-const CACHE_NAME = 'alphachart-pwa-v38';
+const CACHE_NAME = 'alphachart-pwa-v39';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -48,13 +48,13 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// 3. FETCH: Network-First with Cache Fallback (Bypasses external live streaming)
+// 3. FETCH: Network-First for same-origin assets only (never intercept external CDNs or live APIs)
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
 
-  // Skip WebSocket connections and external high-frequency Binance streaming
-  if (url.protocol === 'ws:' || url.protocol === 'wss:' || url.hostname.includes('binance.com') || url.hostname.includes('binance.vision')) {
+  // Only handle same-origin GET requests; let external CDNs, TradingView, Tailwind, WebSockets pass straight through
+  if (req.method !== 'GET' || url.origin !== self.location.origin) {
     return;
   }
 
@@ -63,27 +63,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Only handle GET requests
-  if (req.method !== 'GET') return;
-
   event.respondWith(
     fetch(req)
       .then((networkRes) => {
-        // Cache valid local static responses
-        if (networkRes && networkRes.status === 200 && (url.origin === self.location.origin)) {
+        if (networkRes && networkRes.ok) {
           const resClone = networkRes.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, resClone));
+          return networkRes;
+        }
+        // If server returned an error (e.g. 500/503) on navigation, fall back to cached app shell
+        if (req.mode === 'navigate') {
+          return caches.match('/index.html').then((cached) => cached || networkRes);
         }
         return networkRes;
       })
       .catch(() => {
-        // Offline Fallback: Serve from cache
         return caches.match(req).then((cachedRes) => {
           if (cachedRes) return cachedRes;
           if (req.mode === 'navigate') {
             return caches.match('/index.html');
           }
-          return new Response('Offline', { status: 503, statusText: 'Offline' });
+          return new Response('', { status: 504, statusText: 'Offline' });
         });
       })
   );

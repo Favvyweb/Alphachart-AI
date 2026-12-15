@@ -41,6 +41,10 @@
       border: none !important;
     }
 
+    .hidden {
+      display: none;
+    }
+
     .mobile-top-safe {
       padding-top: max(calc(env(safe-area-inset-top, 0px) + 20px), 64px) !important;
     }
@@ -55,50 +59,52 @@
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0"
     rel="stylesheet">
 
-  <!-- TradingView Advanced Real-Time Charting Library -->
-  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+  <!-- TradingView Advanced Real-Time Charting Library (non-blocking defer) -->
+  <script type="text/javascript" src="https://s3.tradingview.com/tv.js" defer></script>
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
   <script>
-    tailwind.config = {
-      darkMode: "class",
-      theme: {
-        extend: {
-          colors: {
-            "surface": "#06070a",
-            "surface-dim": "#040507",
-            "surface-bright": "#1a1f2c",
-            "surface-container-lowest": "#06070a",
-            "surface-container-low": "rgba(24, 28, 40, 0.72)",
-            "surface-container": "rgba(18, 21, 31, 0.75)",
-            "surface-container-high": "rgba(11, 13, 20, 0.65)",
-            "surface-container-highest": "rgba(32, 38, 52, 0.75)",
-            "on-surface": "#ffffff",
-            "on-surface-variant": "#8f9bb3",
-            "primary": "#f2f4f8",
-            "on-primary": "#000000",
-            "primary-container": "#00e479",
-            "on-primary-container": "#000000",
-            "primary-fixed-dim": "#00e479",
-            "primary-fixed": "#00ff88",
-            "error": "#ff453a",
-            "on-error": "#ffffff",
-            "error-container": "rgba(255, 69, 58, 0.15)",
-            "tertiary-fixed-dim": "#8f9bb3",
-            "background": "#06070a"
-          },
-          fontFamily: {
-            sans: ["-apple-system", "BlinkMacSystemFont", "SF Pro Text", "Inter", "sans-serif"],
-            display: ["-apple-system", "BlinkMacSystemFont", "SF Pro Display", "Inter", "sans-serif"],
-            mono: ["SF Mono", "Geist Mono", "ui-monospace", "monospace"]
+    if (typeof tailwind !== 'undefined') {
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              "surface": "#06070a",
+              "surface-dim": "#040507",
+              "surface-bright": "#1a1f2c",
+              "surface-container-lowest": "#06070a",
+              "surface-container-low": "rgba(24, 28, 40, 0.72)",
+              "surface-container": "rgba(18, 21, 31, 0.75)",
+              "surface-container-high": "rgba(11, 13, 20, 0.65)",
+              "surface-container-highest": "rgba(32, 38, 52, 0.75)",
+              "on-surface": "#ffffff",
+              "on-surface-variant": "#8f9bb3",
+              "primary": "#f2f4f8",
+              "on-primary": "#000000",
+              "primary-container": "#00e479",
+              "on-primary-container": "#000000",
+              "primary-fixed-dim": "#00e479",
+              "primary-fixed": "#00ff88",
+              "error": "#ff453a",
+              "on-error": "#ffffff",
+              "error-container": "rgba(255, 69, 58, 0.15)",
+              "tertiary-fixed-dim": "#8f9bb3",
+              "background": "#06070a"
+            },
+            fontFamily: {
+              sans: ["-apple-system", "BlinkMacSystemFont", "SF Pro Text", "Inter", "sans-serif"],
+              display: ["-apple-system", "BlinkMacSystemFont", "SF Pro Display", "Inter", "sans-serif"],
+              mono: ["SF Mono", "Geist Mono", "ui-monospace", "monospace"]
+            }
           }
         }
-      }
-    };
+      };
+    }
   </script>
-  <!-- Tesseract.js for Chart Image OCR -->
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- Tesseract.js for Chart Image OCR (non-blocking defer) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
   <link rel="stylesheet" href="css/styles.css">
 </head>
 
@@ -1709,7 +1715,7 @@
   <script src="js/lightweight-charts.standalone.production.js"></script>
   <script src="js/trend_trader.js?v=57"></script>
   <script src="js/symbol_search.js?v=48"></script>
-  <script src="js/scanner.js?v=47"></script>
+  <script src="js/scanner.js?v=48"></script>
   <script src="js/journal.js?v=45"></script>
   <script src="js/coach.js?v=44"></script>
   <script src="js/auth.js?v=41"></script>

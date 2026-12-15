@@ -1077,7 +1077,7 @@ window.ScannerModule = {
 
       tvContainer.innerHTML = '';
 
-      if (window.TradingView && window.TradingView.widget) {
+      const initTvWidget = () => {
         new window.TradingView.widget({
           autosize: true,
           symbol: tvSymbol,
@@ -1110,6 +1110,24 @@ window.ScannerModule = {
           withdateranges: true, // Bottom date range selectors (1D, 5D, 1M, 1Y, ALL)
           container_id: "full-chart-tv-container"
         });
+      };
+
+      if (window.TradingView && window.TradingView.widget) {
+        initTvWidget();
+      } else {
+        // Retry briefly if deferred TradingView library is still finishing load
+        let tvWaitCount = 0;
+        const tvWaitTimer = setInterval(() => {
+          tvWaitCount++;
+          if (window.TradingView && window.TradingView.widget) {
+            clearInterval(tvWaitTimer);
+            if (this.fullChartMode === 'tv' && this.currentTvSymbol === tvSymbol) {
+              initTvWidget();
+            }
+          } else if (tvWaitCount >= 30) {
+            clearInterval(tvWaitTimer);
+          }
+        }, 250);
       }
 
       // Smooth loader fade-out once iframe is styled and paints
