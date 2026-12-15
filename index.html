@@ -50,6 +50,62 @@
     }
   </style>
 
+  <!-- Boot watchdog: if the app never signals readiness (stale service worker cache from an older deploy,
+       failed script load, runtime error), self-heal once by clearing SW caches, then fall back to showing the sign-in gate. -->
+  <script>
+    (function () {
+      var HEAL_KEY = 'alphachart_boot_heal_attempted';
+      var BOOT_TIMEOUT_MS = 6000;
+
+      function revealFallbackUI() {
+        var gate = document.getElementById('auth-gate-screen');
+        var signedIn = false;
+        try {
+          signedIn = localStorage.getItem('alphachart_auth_active') === 'true';
+        } catch (e) { }
+        if (gate && !signedIn) {
+          gate.classList.remove('hidden');
+          gate.style.display = 'flex';
+          gate.style.opacity = '1';
+        }
+      }
+
+      function selfHeal() {
+        try { sessionStorage.setItem(HEAL_KEY, '1'); } catch (e) { }
+        var jobs = [];
+        if ('serviceWorker' in navigator) {
+          jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+            return Promise.all(regs.map(function (r) { return r.unregister(); }));
+          }));
+        }
+        if (window.caches && caches.keys) {
+          jobs.push(caches.keys().then(function (keys) {
+            return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+          }));
+        }
+        Promise.all(jobs).catch(function () { }).then(function () {
+          window.location.reload();
+        });
+      }
+
+      window.addEventListener('DOMContentLoaded', function () {
+        setTimeout(function () {
+          if (window.__alphachartBootReady) {
+            try { sessionStorage.removeItem(HEAL_KEY); } catch (e) { }
+            return;
+          }
+          var alreadyHealed = false;
+          try { alreadyHealed = sessionStorage.getItem(HEAL_KEY) === '1'; } catch (e) { }
+          if (!alreadyHealed) {
+            selfHeal();
+          } else {
+            revealFallbackUI();
+          }
+        }, BOOT_TIMEOUT_MS);
+      });
+    })();
+  </script>
+
   <!-- Google Fonts & Material Symbols -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1713,12 +1769,12 @@
   <script src="js/chart_overlay.js"></script>
   <script src="js/ai_engine.js?v=38"></script>
   <script src="js/lightweight-charts.standalone.production.js"></script>
-  <script src="js/trend_trader.js?v=57"></script>
+  <script src="js/trend_trader.js?v=58"></script>
   <script src="js/symbol_search.js?v=48"></script>
   <script src="js/scanner.js?v=48"></script>
   <script src="js/journal.js?v=45"></script>
   <script src="js/coach.js?v=44"></script>
-  <script src="js/auth.js?v=41"></script>
+  <script src="js/auth.js?v=42"></script>
   <script src="js/app.js?v=43"></script>
 </body>
 
